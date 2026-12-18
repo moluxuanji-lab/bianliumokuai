@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 [CmdletBinding()]
 param(
-    [ValidateSet('All', 'Firmware', 'Test')][string]$Mode = 'All',
+    [ValidateSet('All', 'Firmware', 'Test', 'Integration')][string]$Mode = 'All',
     [string]$ZephyrBase = 'C:\Users\JINGJINGPENG\zephyr_workspace\zephyrproject\deps\zephyr',
     [string]$SdkRoot = 'C:\Users\JINGJINGPENG\zephyr-sdk-1.0.1',
     [string]$ToolsEnvironment = 'C:\Users\JINGJINGPENG\.zinstaller\env.ps1',

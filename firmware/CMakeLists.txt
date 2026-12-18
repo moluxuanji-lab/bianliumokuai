@@ -7,3 +7,5 @@ project(bianliu_comm LANGUAGES C)
 
 target_include_directories(app PRIVATE include)
 target_sources(app PRIVATE src/main.c src/shell.c src/message.c src/router.c)
+target_sources_ifdef(CONFIG_COMM_M1 app PRIVATE
+  src/can_transport.c src/can_link.c src/udp_link.c src/link_stats.c)

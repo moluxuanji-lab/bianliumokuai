@@ -8,7 +8,7 @@
 #include <comm/message.h>
 
 #define COMM_QUEUE_DEPTH 16U
-#define COMM_APP_VERSION "0.1.0-m0"
+#define COMM_APP_VERSION "0.2.0-m1"
 
 enum comm_port {
 	COMM_PORT_ETH,
@@ -40,6 +40,7 @@ struct comm_port_stats {
 struct comm_port_snapshot {
 	bool enabled;
 	bool ready;
+	uint32_t generation;
 	uint32_t queued;
 	struct comm_port_stats stats;
 };
@@ -57,12 +58,18 @@ int comm_port_parse(const char *name, enum comm_port *port);
 
 /** Copy into the bounded ingress queue without waiting; returns negative errno on rejection. */
 int comm_router_submit(enum comm_port source, const struct comm_message *message);
+int comm_router_submit_at_generation(enum comm_port source, const struct comm_message *message,
+				     uint32_t generation);
 
 /** Validate a wire frame, count malformed input and submit the decoded message. Thread only. */
 int comm_router_submit_wire(enum comm_port source, const uint8_t *wire, size_t length);
+int comm_router_submit_wire_at_generation(enum comm_port source, const uint8_t *wire, size_t length,
+					  uint32_t generation);
 
 /** Nonblocking dequeue. -ENETDOWN for an unavailable port, -EAGAIN for an empty queue. */
 int comm_router_take_tx(enum comm_port destination, struct comm_message *message);
+int comm_router_take_tx_tagged(enum comm_port destination, struct comm_message *message,
+			       uint32_t *generation);
 
 /** Report actual adapter completion, not queue acceptance; bytes include the 11-byte header. */
 int comm_router_report_tx(enum comm_port destination, size_t payload_length, int result);

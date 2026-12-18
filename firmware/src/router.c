@@ -123,7 +123,8 @@ int comm_router_init(void)
 	return 0;
 }
 
-int comm_router_submit(enum comm_port source, const struct comm_message *message)
+static int submit(enum comm_port source, const struct comm_message *message,
+		  const uint32_t *generation)
 {
 	struct ingress_item item;
 	int err;
@@ -138,7 +139,8 @@ int comm_router_submit(enum comm_port source, const struct comm_message *message
 	k_spinlock_key_t key = k_spin_lock(&state_lock);
 	struct comm_port_stats *stats = &ports[source].stats;
 
-	if (!port_available(source)) {
+	if (!port_available(source) ||
+	    (generation != NULL && *generation != ports[source].generation)) {
 		k_spin_unlock(&state_lock, key);
 		return -ENETDOWN;
 	}
@@ -169,7 +171,19 @@ int comm_router_submit(enum comm_port source, const struct comm_message *message
 	return err;
 }
 
-int comm_router_submit_wire(enum comm_port source, const uint8_t *wire, size_t length)
+int comm_router_submit(enum comm_port source, const struct comm_message *message)
+{
+	return submit(source, message, NULL);
+}
+
+int comm_router_submit_at_generation(enum comm_port source, const struct comm_message *message,
+				     uint32_t generation)
+{
+	return submit(source, message, &generation);
+}
+
+static int submit_wire(enum comm_port source, const uint8_t *wire, size_t length,
+		       const uint32_t *generation)
 {
 	struct comm_message message;
 	int err;
@@ -182,11 +196,12 @@ int comm_router_submit_wire(enum comm_port source, const uint8_t *wire, size_t l
 	}
 	err = comm_message_decode(wire, length, &message);
 	if (err == 0) {
-		return comm_router_submit(source, &message);
+		return submit(source, &message, generation);
 	}
 	k_spinlock_key_t key = k_spin_lock(&state_lock);
 
-	if (port_available(source)) {
+	if (port_available(source) &&
+	    (generation == NULL || *generation == ports[source].generation)) {
 		ports[source].stats.validation_errors++;
 		ports[source].stats.rx_dropped++;
 	} else {
@@ -196,7 +211,19 @@ int comm_router_submit_wire(enum comm_port source, const uint8_t *wire, size_t l
 	return err;
 }
 
-int comm_router_take_tx(enum comm_port destination, struct comm_message *message)
+int comm_router_submit_wire(enum comm_port source, const uint8_t *wire, size_t length)
+{
+	return submit_wire(source, wire, length, NULL);
+}
+
+int comm_router_submit_wire_at_generation(enum comm_port source, const uint8_t *wire, size_t length,
+					  uint32_t generation)
+{
+	return submit_wire(source, wire, length, &generation);
+}
+
+int comm_router_take_tx_tagged(enum comm_port destination, struct comm_message *message,
+			       uint32_t *generation)
 {
 	int err;
 
@@ -213,8 +240,16 @@ int comm_router_take_tx(enum comm_port destination, struct comm_message *message
 		return -ENETDOWN;
 	}
 	err = k_msgq_get(&tx_queues[destination], message, K_NO_WAIT);
+	if (err == 0 && generation != NULL) {
+		*generation = ports[destination].generation;
+	}
 	k_spin_unlock(&state_lock, key);
 	return err == 0 ? 0 : -EAGAIN;
+}
+
+int comm_router_take_tx(enum comm_port destination, struct comm_message *message)
+{
+	return comm_router_take_tx_tagged(destination, message, NULL);
 }
 
 int comm_router_report_tx(enum comm_port destination, size_t payload_length, int result)
@@ -303,6 +338,7 @@ int comm_router_get_snapshot(struct comm_router_snapshot *snapshot)
 	for (enum comm_port i = COMM_PORT_ETH; i < COMM_PORT_COUNT; i++) {
 		snapshot->ports[i].enabled = ports[i].enabled;
 		snapshot->ports[i].ready = ports[i].ready;
+		snapshot->ports[i].generation = ports[i].generation;
 		snapshot->ports[i].queued = k_msgq_num_used_get(&tx_queues[i]);
 		snapshot->ports[i].stats = ports[i].stats;
 	}

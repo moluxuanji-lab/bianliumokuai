@@ -1,0 +1,50 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/ {
+	aliases {
+		comm-can = &can3;
+		eth-phy = &eth_phy;
+	};
+
+	soc {
+		can3: can@40003400 {
+			compatible = "st,stm32-bxcan";
+			reg = <0x40003400 0x400>;
+			interrupts = <104 0>, <105 0>, <106 0>, <107 0>;
+			interrupt-names = "TX", "RX0", "RX1", "SCE";
+			clocks = <&rcc STM32_CLOCK(APB1, 13)>;
+			pinctrl-0 = <&can3_rx_pb3 &can3_tx_pb4>;
+			pinctrl-names = "default";
+			bitrate = <500000>;
+			status = "okay";
+		};
+	};
+};
+
+&mac {
+	status = "okay";
+	pinctrl-0 = <&eth_rxd0_pc4 &eth_rxd1_pc5 &eth_ref_clk_pa1 &eth_crs_dv_pa7
+		     &eth_tx_en_pb11 &eth_txd0_pb12 &eth_txd1_pb13>;
+	pinctrl-names = "default";
+	phy-connection-type = "rmii";
+	phy-handle = <&eth_phy>;
+};
+
+&rng {
+	status = "okay";
+};
+
+&mdio {
+	status = "okay";
+	pinctrl-0 = <&eth_mdio_pa2 &eth_mdc_pc1>;
+	pinctrl-names = "default";
+
+	eth_phy: ethernet-phy@1 {
+		compatible = "ethernet-phy";
+		reg = <1>;
+		reset-gpios = <&gpioe 4 GPIO_ACTIVE_LOW>;
+		reset-assert-duration-us = <100>;
+		reset-deassertion-timeout-ms = <10>;
+		default-speeds = "10BASE Half-Duplex", "10BASE Full-Duplex",
+				 "100BASE Half-Duplex", "100BASE Full-Duplex";
+	};
+};

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Build outside the read-only Zephyr workspace and collect verifiable M0 artifacts."""
+"""Build M1 outside the read-only Zephyr workspace, preserving all M0 outputs."""
 import argparse
 import hashlib
 import json
@@ -18,8 +18,8 @@ ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / "firmware"
 TESTS = ROOT / "tests"
 DOCS = ROOT / "docs"
-BUILD = ROOT / "build" / "m0"
-ARTIFACTS = ROOT / "artifacts" / "m0"
+BUILD = ROOT / "build" / "m1"
+ARTIFACTS = ROOT / "artifacts" / "m1"
 
 
 def run(command, log_name, timeout=600, completion_marker=None):
@@ -90,7 +90,12 @@ def configure(source, output, board, zephyr_base):
         f"-DPython3_EXECUTABLE={Path(sys.executable).as_posix()}",
         f"-DUSER_CACHE_DIR={(BUILD / 'cache').as_posix()}", "-DBUILD_VERSION=v4.5.0",
     ], f"{output.name}-configure.log")
-    if re.search(r"^warning:", configured, re.M | re.I):
+    warnings = re.findall(r"^warning:.*", configured, re.M | re.I)
+    if source.name == "integration":
+        # Zephyr deliberately warns about this explicitly test-only random source.
+        warnings = [w for w in warnings if w.strip() !=
+                    "warning: Not secure symbol TEST_RANDOM_GENERATOR is enabled."]
+    if warnings:
         raise RuntimeError("Configuration emitted a warning; inspect the configure log")
     run(["cmake", "--build", output, "--parallel", "4"], f"{output.name}-build.log")
 
@@ -106,7 +111,7 @@ def build_firmware(zephyr_base, sdk):
         raise RuntimeError("Cannot parse GNU size output")
     text, data, bss = map(int, numbers.groups())
     report = {
-        "board": "bianliu_comm_f765vg", "version": "0.1.0-m0",
+        "board": "bianliu_comm_f765vg", "version": "0.2.0-m1",
         "flash_binary_bytes": (image / "zephyr.bin").stat().st_size,
         "elf_text_bytes": text, "elf_data_bytes": data, "elf_bss_bytes": bss,
         "static_ram_bytes": data + bss,
@@ -123,12 +128,34 @@ def build_firmware(zephyr_base, sdk):
     (ARTIFACTS / "firmware-memory.json").write_text(
         json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(report, indent=2))
+    nm_tool = sdk / "gnu/arm-zephyr-eabi/bin/arm-zephyr-eabi-nm.exe"
+    symbols = subprocess.check_output([str(nm_tool), "-S", "-n", str(image / "zephyr.elf")],
+                                      text=True, encoding="utf-8")
+    wanted = {"_nocache_ram_start", "_nocache_ram_end", "eth0_dma_buf", "eth0_dma_desc"}
+    dma = {}
+    for line in symbols.splitlines():
+        fields = line.split()
+        if len(fields) >= 3 and fields[-1] in wanted:
+            dma[fields[-1]] = {"address": int(fields[0], 16),
+                               "size": int(fields[1], 16) if len(fields) == 4 else 0}
+    if set(dma) != wanted:
+        raise RuntimeError(f"Cannot prove DMA placement: {dma}")
+    lower = dma["_nocache_ram_start"]["address"]
+    upper = dma["_nocache_ram_end"]["address"]
+    for name in ("eth0_dma_buf", "eth0_dma_desc"):
+        start = dma[name]["address"]
+        end = start + dma[name]["size"]
+        if not (0x20020000 <= lower <= start < end <= upper <= 0x20080000):
+            raise RuntimeError(f"DMA region is outside non-cacheable SRAM: {dma}")
+    (ARTIFACTS / "dma-placement.json").write_text(
+        json.dumps({"verified": True, "symbols": dma, "hardware_stress_tested": False}, indent=2)
+        + "\n", encoding="utf-8")
 
 
-def test_core(zephyr_base):
-    output = BUILD / "tests"
-    configure(TESTS / "core", output, "mps2/an385", zephyr_base)
-    result = run(["cmake", "--build", output, "--target", "run"], "tests-qemu.log",
+def test_suite(zephyr_base, suite):
+    output = BUILD / suite
+    configure(TESTS / suite, output, "mps2/an385", zephyr_base)
+    result = run(["cmake", "--build", output, "--target", "run"], f"{suite}-qemu.log",
                  timeout=60, completion_marker="PROJECT EXECUTION SUCCESSFUL")
     if "PROJECT EXECUTION SUCCESSFUL" not in result:
         raise RuntimeError("QEMU did not report successful execution")
@@ -137,14 +164,31 @@ def test_core(zephyr_base):
         raise RuntimeError("No individual passing tests were found")
     summary = {"platform": "mps2/an385", "emulator": "qemu", "result": "PASS",
                "passed": len(passed), "tests": passed, "physical_interfaces_tested": False}
-    shutil.copy2(output / "zephyr/.config", ARTIFACTS / "tests.config")
+    shutil.copy2(output / "zephyr/.config", ARTIFACTS / f"{suite}.config")
+    (ARTIFACTS / f"{suite}-summary.json").write_text(
+        json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    return summary
+
+
+def test_all(zephyr_base):
+    suites = {suite: test_suite(zephyr_base, suite) for suite in ("core", "integration")}
+    summary = {"result": "PASS", "passed": sum(s["passed"] for s in suites.values()),
+               "suites": suites, "physical_interfaces_tested": False}
     (ARTIFACTS / "test-summary.json").write_text(
         json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    run([sys.executable, APP / "scripts/host_tool.py", "selftest"], "host-tool-selftest.log")
+    vectors = ARTIFACTS / "vectors"
+    vectors.mkdir(exist_ok=True)
+    run([sys.executable, APP / "scripts/host_tool.py", "can-encode", "--id", "0x1234",
+         "--flags", "1", "--hex", "00 7F 80 FF", "--token", "165",
+         "--output", vectors / "can-4bytes.json"], "vector-4bytes.log")
+    run([sys.executable, APP / "scripts/host_tool.py", "can-encode", "--id", "0x1234",
+         "--length", "1024", "--output", vectors / "can-1024.json"], "vector-1024.log")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=("all", "firmware", "test"), default="all")
+    parser.add_argument("--mode", choices=("all", "firmware", "test", "integration"), default="all")
     parser.add_argument("--zephyr-base", type=Path, required=True)
     parser.add_argument("--sdk", type=Path, required=True)
     args = parser.parse_args()
@@ -165,7 +209,9 @@ def main():
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
     BUILD.mkdir(parents=True, exist_ok=True)
     if args.mode in ("all", "test"):
-        test_core(args.zephyr_base)
+        test_all(args.zephyr_base)
+    if args.mode == "integration":
+        test_suite(args.zephyr_base, "integration")
     if args.mode in ("all", "firmware"):
         build_firmware(args.zephyr_base, args.sdk)
     sources = []
@@ -180,9 +226,10 @@ def main():
                     for path in sorted(sources)}
     (ARTIFACTS / "source-sha256.json").write_text(
         json.dumps(fingerprints, indent=2) + "\n", encoding="utf-8")
-    files = sorted(path for path in ARTIFACTS.iterdir() if path.is_file()
+    files = sorted(path for path in ARTIFACTS.rglob("*") if path.is_file()
                    and path.name != "SHA256SUMS.txt")
-    hashes = [f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}" for path in files]
+    hashes = [f"{hashlib.sha256(path.read_bytes()).hexdigest()}  "
+              f"{path.relative_to(ARTIFACTS).as_posix()}" for path in files]
     (ARTIFACTS / "SHA256SUMS.txt").write_text("\n".join(hashes) + "\n", encoding="ascii")
     print(f"Artifacts: {ARTIFACTS}")
 

@@ -5,6 +5,46 @@ source "Kconfig.zephyr"
 
 menu "Communication router"
 
+config COMM_M1
+	bool "Ethernet to CAN3 bridge"
+	default n
+
+config COMM_CAN_TEST_LOOPBACK
+	bool "CAN loopback mode for integration tests"
+	depends on ZTEST && COMM_M1
+	default n
+
+config COMM_CAN_TX_TIMEOUT_MS
+	int "CAN frame completion timeout in milliseconds"
+	default 100
+	range 10 1000
+
+config COMM_IPV4_ADDR
+	string "Board IPv4 address"
+	default "192.0.2.1"
+
+config COMM_IPV4_NETMASK
+	string "IPv4 netmask"
+	default "255.255.255.0"
+
+config COMM_IPV4_GATEWAY
+	string "IPv4 gateway"
+	default "192.0.2.254"
+
+config COMM_UDP_PORT
+	int "Business UDP port"
+	default 4242
+	range 1024 65535
+
+config COMM_UDP_PEER_ADDR
+	string "Fixed peer IPv4 address"
+	default "192.0.2.2"
+
+config COMM_UDP_PEER_PORT
+	int "Fixed peer business UDP port"
+	default 4242
+	range 1024 65535
+
 config COMM_ROUTER_STACK_SIZE
 	int "Router thread stack size"
 	default 3072

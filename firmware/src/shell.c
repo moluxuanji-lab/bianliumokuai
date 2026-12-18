@@ -4,7 +4,10 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/shell/shell.h>
+#include <zephyr/device.h>
+#include <zephyr/net/phy.h>
 #include <comm/router.h>
+#include <comm/links.h>
 
 LOG_MODULE_REGISTER(comm_shell, LOG_LEVEL_INF);
 
@@ -12,7 +15,7 @@ static int cmd_version(const struct shell *shell, size_t argc, char **argv)
 {
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
-	shell_print(shell, "bianliu_comm %s; protocol=1; phase=M0", COMM_APP_VERSION);
+	shell_print(shell, "bianliu_comm %s; protocol=1; phase=M1", COMM_APP_VERSION);
 	return 0;
 }
 
@@ -27,7 +30,7 @@ static int cmd_status(const struct shell *shell, size_t argc, char **argv)
 		shell_error(shell, "Router unavailable (%d)", err);
 		return err;
 	}
-	shell_print(shell, "phase=M0 uptime_ms=%lld physical_links=disabled ingress=%u/%u",
+	shell_print(shell, "phase=M1 uptime_ms=%lld physical_links=eth,can3 ingress=%u/%u",
 		    (long long)k_uptime_get(), snapshot.ingress_pending, COMM_QUEUE_DEPTH);
 	for (enum comm_port i = COMM_PORT_ETH; i < COMM_PORT_COUNT; i++) {
 		shell_print(shell, "%s enabled=%u ready=%u tx_queue=%u/%u", comm_port_name(i),
@@ -97,6 +100,68 @@ SHELL_STATIC_SUBCMD_SET_CREATE(route_commands,
 	SHELL_SUBCMD_SET_END
 );
 
-SHELL_CMD_ARG_REGISTER(status, NULL, "Show M0 status", cmd_status, 1, 0);
+static int cmd_links(const struct shell *shell, size_t argc, char **argv)
+{
+	const enum comm_port ports[] = {COMM_PORT_ETH, COMM_PORT_CAN3};
+
+	ARG_UNUSED(argc);
+	ARG_UNUSED(argv);
+	shell_print(shell, "IPv4=%s UDP=%u peer=%s:%u CAN3 RX=0x4xx TX=0x5xx",
+		    CONFIG_COMM_IPV4_ADDR, CONFIG_COMM_UDP_PORT, CONFIG_COMM_UDP_PEER_ADDR,
+		    CONFIG_COMM_UDP_PEER_PORT);
+	for (size_t i = 0U; i < ARRAY_SIZE(ports); i++) {
+		struct comm_link_snapshot s;
+		int err = comm_link_snapshot(ports[i], &s);
+
+		if (err != 0) {
+			return err;
+		}
+		shell_print(shell, "%s rx_frames=%u tx_frames=%u dropped=%u rx_timeout=%u "
+			    "crc_error=%u driver_error=%u tx_timeout=%u filtered=%u restarts=%u",
+			    comm_port_name(ports[i]), s.counters[0], s.counters[1], s.counters[2],
+			    s.counters[3], s.counters[4], s.counters[5], s.counters[6],
+			    s.counters[7], s.counters[8]);
+	}
+	return 0;
+}
+
+static int cmd_phy(const struct shell *shell, size_t argc, char **argv)
+{
+	const struct device *phy = DEVICE_DT_GET(DT_ALIAS(eth_phy));
+	struct phy_link_state state;
+	uint32_t high = 0U;
+	uint32_t low = 0U;
+
+	ARG_UNUSED(argc);
+	ARG_UNUSED(argv);
+	if (!device_is_ready(phy)) {
+		shell_error(shell, "PHY initialization failed; inspect reset, MDIO and address 1");
+		return -ENODEV;
+	}
+	int err = phy_read(phy, 2U, &high);
+
+	if (err == 0) {
+		err = phy_read(phy, 3U, &low);
+	}
+	if (err == 0) {
+		err = phy_get_link_state(phy, &state);
+	}
+	if (err != 0) {
+		return err;
+	}
+	shell_print(shell, "PHY addr=1 id=%08x link=%u speed=%u duplex=%s",
+		    ((high & 0xffffU) << 16) | (low & 0xffffU), state.is_up,
+		    state.is_up ? (PHY_LINK_IS_SPEED_100M(state.speed) ? 100U : 10U) : 0U,
+		    PHY_LINK_IS_FULL_DUPLEX(state.speed) ? "full" : "half");
+	return 0;
+}
+
+SHELL_STATIC_SUBCMD_SET_CREATE(link_commands,
+	SHELL_CMD_ARG(status, NULL, "Show transport configuration and counters", cmd_links, 1, 0),
+	SHELL_CMD_ARG(phy, NULL, "Read PHY ID and native link state", cmd_phy, 1, 0),
+	SHELL_SUBCMD_SET_END
+);
+SHELL_CMD_ARG_REGISTER(links, &link_commands, "M1 transport diagnostics", cmd_links, 1, 0);
+SHELL_CMD_ARG_REGISTER(status, NULL, "Show M1 status", cmd_status, 1, 0);
 SHELL_CMD_ARG_REGISTER(version, NULL, "Show firmware and protocol version", cmd_version, 1, 0);
 SHELL_CMD_REGISTER(route, &route_commands, "Communication router", NULL);

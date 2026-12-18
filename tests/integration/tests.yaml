@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+tests:
+  bianliu_comm.links:
+    platform_allow:
+      - mps2/an385
+    integration_platforms:
+      - mps2/an385
+    tags:
+      - can
+      - net
+      - integration
+    timeout: 60
