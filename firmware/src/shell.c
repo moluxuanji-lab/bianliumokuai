@@ -18,7 +18,7 @@ static int cmd_version(const struct shell *shell, size_t argc, char **argv)
 {
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
-	shell_print(shell, "bianliu_comm %s; protocol=1; phase=M4", COMM_APP_VERSION);
+	shell_print(shell, "bianliu_comm %s; protocol=1; phase=M5", COMM_APP_VERSION);
 	return 0;
 }
 
@@ -33,7 +33,7 @@ static int cmd_status(const struct shell *shell, size_t argc, char **argv)
 		shell_error(shell, "Router unavailable (%d)", err);
 		return err;
 	}
-	shell_print(shell, "phase=M4 uptime_ms=%lld adapters=eth,can1,can2,can3,usb,rs485 ingress=%u/%u",
+	shell_print(shell, "phase=M5 uptime_ms=%lld adapters=eth,can1,can2,can3,usb,rs485 ingress=%u/%u",
 		    (long long)k_uptime_get(), snapshot.ingress_pending, COMM_QUEUE_DEPTH);
 	for (enum comm_port i = COMM_PORT_ETH; i < COMM_PORT_COUNT; i++) {
 		shell_print(shell, "%s enabled=%u ready=%u tx_queue=%u/%u", comm_port_name(i),
@@ -90,7 +90,8 @@ static int cmd_enable(const struct shell *shell, size_t argc, char **argv)
 	if (err != 0) {
 		return err;
 	}
-	LOG_INF("Port %s administrative enable=%u (RAM only)", comm_port_name(port), enabled);
+	LOG_INF("Port %s administrative enable=%u (use config save to persist)",
+		comm_port_name(port), enabled);
 	shell_print(shell, "%s enabled=%u; readiness is controlled by its adapter",
 		    comm_port_name(port), enabled);
 	return 0;
@@ -99,7 +100,7 @@ static int cmd_enable(const struct shell *shell, size_t argc, char **argv)
 SHELL_STATIC_SUBCMD_SET_CREATE(route_commands,
 	SHELL_CMD_ARG(status, NULL, "Show all port states", cmd_status, 1, 0),
 	SHELL_CMD_ARG(stats, NULL, "Show all port counters", cmd_stats, 1, 0),
-	SHELL_CMD_ARG(enable, NULL, "<port> <on|off>: change RAM-only enable", cmd_enable, 3, 0),
+	SHELL_CMD_ARG(enable, NULL, "<port> <on|off>: change enable, config save persists", cmd_enable, 3, 0),
 	SHELL_SUBCMD_SET_END
 );
 
@@ -222,7 +223,7 @@ SHELL_STATIC_SUBCMD_SET_CREATE(link_commands,
 	SHELL_SUBCMD_SET_END
 );
 SHELL_CMD_ARG_REGISTER(links, &link_commands, "Transport diagnostics", cmd_links, 1, 0);
-SHELL_CMD_ARG_REGISTER(status, NULL, "Show M4 status", cmd_status, 1, 0);
+SHELL_CMD_ARG_REGISTER(status, NULL, "Show M5 status", cmd_status, 1, 0);
 SHELL_CMD_ARG_REGISTER(version, NULL, "Show firmware and protocol version", cmd_version, 1, 0);
 SHELL_CMD_REGISTER(route, &route_commands, "Communication router", NULL);
 

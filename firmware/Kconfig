@@ -5,6 +5,16 @@ source "Kconfig.zephyr"
 
 menu "Communication router"
 
+config COMM_M5
+	bool "Native NOR, settings/NVS and two LittleFS volumes"
+	depends on FLASH && SETTINGS_NVS && FILE_SYSTEM_LITTLEFS
+	default n
+
+config COMM_STORAGE_EXPECTED_FLASH_SIZE
+	int "Expected external flash capacity in bytes"
+	default 33554432
+	range 524288 33554432
+
 config COMM_M4
 	bool "RS485 transparent RTU adapter"
 	depends on COMM_M1 && SERIAL

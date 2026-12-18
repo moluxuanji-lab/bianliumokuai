@@ -304,6 +304,30 @@ int comm_router_set_enabled(enum comm_port port, bool enabled)
 	return 0;
 }
 
+int comm_router_set_enabled_mask(uint8_t mask)
+{
+	if ((mask & ~BIT_MASK(COMM_PORT_COUNT)) != 0U) {
+		return -EINVAL;
+	}
+	if (!initialized) {
+		return -EACCES;
+	}
+	k_spinlock_key_t key = k_spin_lock(&state_lock);
+
+	for (enum comm_port port = COMM_PORT_ETH; port < COMM_PORT_COUNT; port++) {
+		bool enabled = (mask & BIT(port)) != 0U;
+
+		if (ports[port].enabled != enabled) {
+			ports[port].enabled = enabled;
+			if (!enabled) {
+				purge_port(port);
+			}
+		}
+	}
+	k_spin_unlock(&state_lock, key);
+	return 0;
+}
+
 int comm_router_set_ready(enum comm_port port, bool ready)
 {
 	if (!valid_port(port)) {

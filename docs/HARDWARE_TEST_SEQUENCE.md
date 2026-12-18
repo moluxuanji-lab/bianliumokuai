@@ -1,6 +1,6 @@
 # 实板到货后的验证顺序
 
-当前均为 **待实板验证**。依次使用M0 → M1 → M2 → M3 → M4镜像，每阶段独立验收并保存结果后再扩展；每次烧录会替换开发应用。从0x08000000启动，不修改option bytes。正式目录为Project/FireSystem/bianliumokuai/firmware。
+当前均为 **待实板验证**。依次使用M0 → M1 → M2 → M3 → M4 → M5镜像，每阶段独立验收并保存结果后再扩展。每次烧录会替换开发应用，从0x08000000启动。正式目录为Project/FireSystem/bianliumokuai/firmware。
 
 | 编号 | 操作 | 通过条件 |
 | --- | --- | --- |
@@ -43,6 +43,16 @@
 | T36 | 半包/活动发送期间route enable rs485 off/on，含快速切换 | DE降为接收，停止装载，当前硬件字节经TC排空，250 ms退避后恢复；旧片列/代次/队列不泄漏；缺失TC则锁定待系统复位 |
 | T37 | 保持外部总线繁忙、制造受控后端发送故障，同时持续其他路由 | 忙等待到2 s丢本条且健康UART可恢复；TC200 ms失约或DE/后端故障只锁RS485；其他目的口继续收发 |
 | T38 | 六口已分别验收后做30 min混合载荷，包含RS485目的队列饱和，读取kernel thread stacks | 记录map、各线程/ISR栈余量、实际吞吐/时延/满队列丢弃，验证满队列只丢新消息且其他口不阻塞；不要求超过19200物理带宽时零丢包 |
+| T39 | 保存M4结果后核对W25Q256型号、电源、PC10 SCK/PC11 MISO/PC12 MOSI、PA15 CS，加载artifacts/m5/zephyr.hex | version=0.6.0-m5，原六口状态可查询，USB默认关闭，storage status可用 |
+| T40 | 首次空白NOR启动，读取storage status和config show，保存RTT错误 | flash_ready=1、settings_ready=1，六口默认管理位图0x3F；空白LittleFS卷mounted=0并报告错误，卷内容保持原状，路由继续工作 |
+| T41 | 备份需要保留的数据，先执行storage format log ERASE、storage test log，再分别对replay执行 | 所选卷格式化、挂载和64 B读写/同步/回读通过；另一卷和NVS内容保持，分别记录耗时及错误 |
+| T42 | route enable rs485 off后config save，config defaults后config load，再断电重启 | RAM默认恢复后再次load为已保存关闭状态；重启在适配器启动前应用保存值，USB供电默认关闭；最后恢复并保存需要的测试配置 |
+| T43 | 记录JEDEC EF4019、SFDP容量和寻址能力，执行超过0x1000000地址的专项读写/回读 | 32 MiB容量正确，16 MiB边界两侧无地址回卷或数据别名；当前64 B文件自检覆盖实际分配位置，边界专项需诊断构建或后续大文件工具，证据具备前保留未执行 |
+| T44 | storage log on后触发版本、端口开关及受控错误日志，持续并发业务 | 后续原生文本日志写入/lfs/log，原生时间戳/模块/级别可读；运行足够日志量验证64 KiB/最多64个的轮转，文件读取证据待文件维护工具接入后补齐 |
+| T45 | 日志启用后执行storage format log ERASE，再操作replay自检；重启后在启用日志之前维护log | 日志卷格式化返回忙，replay自检可独立运行；重启后日志默认关闭并可明确格式化 |
+| T46 | 持续ETH/CAN3流量，受控注入NOR访问或单卷挂载故障，再运行storage status/retry | 记录具体错误、响应时延、路由连续性与恢复路径；原生WIP无期限等待可能使存储线程停滞，有限时间故障响应留待健壮性验收；分别核对缺片/ID错预检和运行期故障 |
+| T47 | 在配置保存及文件同步的不同阶段受控断电，重新启动，检查已确认记录和两个卷 | 系统可查询，配置为有效旧值/新值或报告错误并采用默认值；挂载失败保持卷内容，记录实际掉电恢复结果及NOR状态 |
+| T48 | 六口混合负载与存储维护/日志并发30 min，读取kernel thread stacks并保存统计 | 记录路由丢弃、吞吐、最大时延、存储耗时及线程/ISR栈余量，含普通SRAM384 KiB和DTCM独立使用情况；无异常复位和数据污染 |
 
 T00 原理图中的 VCAP1/VCAP2 未画出连接，必须核实实物；T04 的 PHY 地址1依据原理图 strap 推定，若实板不一致，应核对原理图与实物后修改应用 overlay，不能通过修改 Zephyr 驱动掩盖。
 
@@ -66,6 +76,6 @@ CAN JSON 的 `frames` 数组每项包含 `id`、`dlc`、`data`。把生成的帧
 
 ## 结果记录
 
-每步记录日期、板号、固件SHA-256、设备/版本、载荷、预期/实际、通过/失败和RTT/抓包/波形路径。证据放入`hardware-results/<板号>/<日期>/`，保留M0～M4原镜像及SHA清单；填写HARDWARE_RESULTS_TEMPLATE.md。
+每步记录日期、板号、固件SHA-256、设备/版本、载荷、预期/实际、通过/失败和RTT/抓包/波形路径。证据放入`hardware-results/<板号>/<日期>/`，保留M0～M5镜像及SHA清单，填写HARDWARE_RESULTS_TEMPLATE.md。
 
-重建旧阶段时，把对应milestones源码复制到新的独立目录，排除build/artifacts，再运行脚本，不覆盖归档。M4只写build/m4、artifacts/m4；USB见M2_USB.md、CAN见M3_CAN.md、RS485见M4_RS485.md。RS485离线向量由scripts/rs485_tool.py生成；使用支持原始ADU及精确间隔的仪器在2 s内发送五片，不能人工逐片点击。
+重建旧阶段时，把对应milestones源码复制到新的独立目录，排除build/artifacts，再运行脚本。M5使用build/m5、artifacts/m5，M4已封存至milestones/m4。USB见M2_USB.md、CAN见M3_CAN.md、RS485见M4_RS485.md、存储见M5_STORAGE.md。RS485离线向量由scripts/rs485_tool.py生成，使用支持原始ADU及精确间隔的仪器在2 s内发送五片。

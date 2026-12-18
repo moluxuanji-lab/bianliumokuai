@@ -8,7 +8,7 @@
 #include <comm/message.h>
 
 #define COMM_QUEUE_DEPTH 16U
-#define COMM_APP_VERSION "0.5.0-m4"
+#define COMM_APP_VERSION "0.6.0-m5"
 
 enum comm_port {
 	COMM_PORT_ETH,
@@ -76,6 +76,9 @@ int comm_router_report_tx(enum comm_port destination, size_t payload_length, int
 
 /** Disabling a port purges pending TX and invalidates its pending ingress messages. */
 int comm_router_set_enabled(enum comm_port port, bool enabled);
+
+/** Apply all six administrative switches under one lock; readiness is unchanged. */
+int comm_router_set_enabled_mask(uint8_t mask);
 
 /** Adapters set readiness after initialization or link changes; loss also purges pending TX. */
 int comm_router_set_ready(enum comm_port port, bool ready);

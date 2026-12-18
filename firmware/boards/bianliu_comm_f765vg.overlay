@@ -6,6 +6,10 @@
 		comm-can2 = &can2;
 		comm-rs485 = &usart1;
 		eth-phy = &eth_phy;
+		comm-flash = &external_nor;
+	};
+	chosen {
+		zephyr,settings-partition = &storage_partition;
 	};
 
 	soc {
@@ -62,6 +66,51 @@
 
 &rng {
 	status = "okay";
+};
+
+/* Schematic SPI1_* nets are wired to the MCU's SPI3 alternate function. */
+&spi3 {
+	status = "okay";
+	pinctrl-0 = <&spi3_sck_pc10 &spi3_miso_pc11 &spi3_mosi_pc12>;
+	pinctrl-names = "default";
+	cs-gpios = <&gpioa 15 GPIO_ACTIVE_LOW>;
+
+	external_nor: flash@0 {
+		compatible = "jedec,spi-nor";
+		zephyr,deferred-init;
+		reg = <0>;
+		spi-max-frequency = <10000000>;
+		jedec-id = [ef 40 19];
+		/* DT size is in bits. Runtime SFDP and JEDEC are checked before use. */
+		size = <0x10000000>;
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+			nor_reserved: partition@0 {
+				label = "nor-reserved";
+				reg = <0x000000 0x040000>;
+				read-only;
+			};
+			storage_partition: partition@40000 {
+				label = "settings";
+				reg = <0x040000 0x040000>;
+			};
+			log_partition: partition@80000 {
+				label = "log";
+				reg = <0x080000 0x600000>;
+			};
+			replay_partition: partition@680000 {
+				label = "replay";
+				reg = <0x680000 0x1000000>;
+			};
+			nor_tail_reserved: partition@1680000 {
+				label = "nor-tail-reserved";
+				reg = <0x1680000 0x980000>;
+				read-only;
+			};
+		};
+	};
 };
 
 zephyr_udc0: &usbotg_fs {

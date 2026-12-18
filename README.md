@@ -1,6 +1,8 @@
-# 变流模块通讯板：M4
+# 变流模块通讯板：M5
 
-当前 **0.5.0-m4**：六口路由内核、Ethernet UDP、三路CAN、USB Device Next CDC-ACM及USART1 RS485适配器均已实现。**M0～M4全部待实板验证**；USB仍默认关闭，存储、持久化、对时及升级尚未接入。
+当前版本0.6.0-m5，接入外部SPI NOR、settings/NVS和两个LittleFS卷，继续保留六口路由及Ethernet、CAN1/CAN2/CAN3、USB CDC-ACM、USART1 RS485适配器。M0～M5实板状态均为NOT_TESTED，USB每次启动默认关闭。
+
+本轮All验证通过136项QEMU测试和三套PC工具自检，STM32生产编译零警告。BIN为259904 B（253.8125 KiB），map普通SRAM分配279040 B（272.5 KiB），剩余114176 B（111.5 KiB），DTCM分配0 B。详细结果见[M5状态](docs/M5_STATUS.md)。
 
 ## 目录结构
 
@@ -8,7 +10,7 @@
 | --- | --- |
 | `docs/` | 原始需求与引脚基线、SRS 修订、协议/接口说明、实板验收与状态记录 |
 | `firmware/` | Zephyr 固件应用（板级定义、`src/`、`include/`、构建脚本） |
-| `tests/` | Zephyr QEMU 测试套件（当前：`core`、`integration`、`usb`、`can_multi`、`rs485`） |
+| `tests/` | Zephyr QEMU 测试套件（当前：`core`、`integration`、`usb`、`can_multi`、`rs485`、`storage`） |
 | `desktop/` | Qt 上位机源码（FluentHMI-Studio，见 `desktop/UPSTREAM.md`） |
 
 ## 分支模型
@@ -22,7 +24,9 @@
 | `m4` | M4 | 0.5.0-m4：USART1 RS485 |
 | `m5` | M5 | 0.6.0-m5：外部 SPI NOR、NVS 与 LittleFS |
 
-各阶段不再以目录快照保存多份源码，而是保留在对应分支；`main` 保持最初阶段 M0，其余阶段新增分别位于 `m1`～`m5` 分支。`docs/` 中各阶段 SRS 与状态文档保留当时的记录，其中提到的 `milestones/` 已迁移为同名分支。当前分支：`m4`。
+各阶段不再以目录快照保存多份源码，而是保留在对应分支；`main` 保持最初阶段 M0，其余阶段新增分别位于 `m1`～`m5` 分支。`docs/` 中各阶段 SRS 与状态文档保留当时的记录，其中提到的 `milestones/` 已迁移为同名分支。当前分支：`m5`。
+
+Zephyr工作区整个目录只读，应用、板级、测试、缓存及构建均位于本独立工程。各阶段源码以分支形式保留，实板烧录按每阶段验收步骤执行；`build/m5`、`artifacts/m5` 为当前构建输出目录（已由 `.gitignore` 忽略）。
 
 ## 构建
 
@@ -32,28 +36,38 @@
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\firmware\scripts\build.ps1 -Mode All
 ```
 
-- `-Mode Test`：五套QEMU测试及CAN/UDP、USB、RS485离线PC工具自检。
-- `-Mode Rs485`：仅RS485适配层测试；`-Mode Can`：三路CAN测试。
-- `-Mode Firmware`：STM32镜像；要求生产编译零警告，BIN≤384 KiB、静态RAM≤256 KiB。
+- `-Mode Test`运行六套QEMU测试和三套PC工具自检。
+- `-Mode Storage`运行原生flash simulator、settings/NVS及LittleFS测试。
+- `-Mode Rs485`运行RS485适配层测试，`-Mode Can`运行三路CAN测试。
+- `-Mode Firmware`生成STM32镜像，检查生产编译零警告、BIN≤384 KiB、普通SRAM静态分配≤384 KiB。
 
-仅设置当前进程环境，禁止源码空间Python字节码，缓存写`build/m4/cache`。SDK/Zephyr/工具路径可通过脚本参数覆盖。资源证据为firmware-memory.json、dma-placement.json、can-board-resources.json、rs485-board-resources.json；source-sha256.json对应源码，SHA256SUMS.txt对应产物，均位于 `artifacts/m4/`。
+普通SRAM为384 KiB，独立DTCM为128 KiB，总计512 KiB。256 KiB是M0历史预算，M5使用普通SRAM384 KiB硬上限，320 KiB为资源审查预警值。包含链接对齐的区域用量记录于firmware-memory.json，实际线程栈余量与并发运行峰值在实板验收时补充。
 
-重建旧阶段时切换到对应阶段分支（`main`/`m1`/`m2`/`m3`）后运行构建脚本；各分支产物写入各自 `build/<阶段>/` 与 `artifacts/<阶段>/`，不覆盖其他阶段证据。
+脚本只设置当前进程环境，缓存位于build/m5/cache。SDK、Zephyr及工具路径可通过参数覆盖。资源证据包括firmware-memory.json、dma-placement.json、can-board-resources.json、rs485-board-resources.json及storage-board-resources.json。source-sha256.json记录源码，SHA256SUMS.txt记录产物，均位于 `artifacts/m5/`。
 
-## 当前接口
+重建旧阶段时切换到对应阶段分支（`main`、`m1`～`m4`）后运行构建脚本，各分支输出分别写入 `build/<阶段>/` 与 `artifacts/<阶段>/`；归档CMake缓存包含原绝对路径，不能原地覆盖历史证据。
+
+## 接口和路由
 
 | 接口 | 默认配置 |
 | --- | --- |
 | Ethernet | 板192.0.2.1:4242，固定对端192.0.2.2:4242 |
-| CAN1 / CAN2 / CAN3 | PD0/PD1、PB5/PB6、PB3/PB4，500 kbit/s，标准ID/DLC8，外部→MCU 0x4xx，MCU→外部0x5xx |
-| USB | 单业务CDC；默认PC7低，不承载console/SMP/DFU |
-| RS485 | USART1 PB14 TX/PB15 RX，19200/8N1，PD8高TX/低RX，目的地址板2/对端1 |
+| CAN1/CAN2/CAN3 | PD0/PD1、PB5/PB6、PB3/PB4，500 kbit/s，标准ID/DLC8 |
+| USB | 单业务CDC，PC7默认低，Host配置且DTR有效后ready |
+| RS485 | USART1 PB14 TX/PB15 RX，19200/8N1，PD8高TX低RX，目的地址板2/对端1 |
+| 外部NOR | SPI3 PC10 SCK/PC11 MISO/PC12 MOSI，PA15 CS低，W25Q256 32 MiB |
 
-固定分组 **ETH/CAN1/CAN2/RS485 ↔ USB/CAN3**，同侧不回送，仅扇出可用口，满队列丢新消息，无跨口去重/板内重传。统一消息11 B头、大端、载荷≤1024 B；各线路封装见 [CAN协议](docs/M1_PROTOCOL.md)、[三路CAN资源](docs/M3_CAN.md)、[USB](docs/M2_USB.md)、[RS485](docs/M4_RS485.md)。
+固定分组ETH/CAN1/CAN2/RS485 ↔ USB/CAN3。有效业务消息向对侧可用口扇出，入口和六个目的队列深16，满队列丢新消息。同来源顺序、独立端口代次、分片与重组错误隔离沿用既有实现。统一消息使用11 B大端头、0～1024 B载荷和CRC-16/CCITT-FALSE。
 
-RS485是RTU形状的透明0x64封装，8N1为项目约定，**不提供Modbus主从功能**。应用使用原生UART/GPIO/CRC管理PD8，TC后才计ADU完成；1024 B拆5个ADU。每ADU软件等待200 ms、接收重组绝对2 s、待发ADU启动预算2 s（在途ADU可使TX总时间到约2.2 s加调度抖动），已有RX片列优先。正常禁用取消后排空再恢复；缺失TC/后端错误仅锁定RS485至系统复位。软件时间戳、DE默认10 us、真实t1.5/t3.5均需波形核验；对端须协调半双工窗口，软件不提供碰撞仲裁或对端ACK。
+CAN采用头A、头B和载荷帧，1 KiB为130帧。RS485采用RTU形状的透明0x64封装，1 KiB为5个ADU，应用通过原生UART/GPIO/CRC控制DE并在真实TC后计发送完成。对端协调半双工窗口，DE建立、间隔容差和取消排空须实板波形核验。USB供电和Host/Device职责按M2电气验收步骤核定，实验VID/PID为FFFF/0002。
 
-USB延续M2限制：先核定主从、供电与线序，再用usb power on；ready要求配置完成且Host DTR有效。实验VID/PID=FFFF/0002正式使用前替换；断线/故障后本阶段须系统复位。
+线路细节见[CAN协议](docs/M1_PROTOCOL.md)、[三路CAN资源](docs/M3_CAN.md)、[USB](docs/M2_USB.md)和[RS485](docs/M4_RS485.md)。
+
+## 配置与存储
+
+M5使用settings/NVS保存六口管理开关，记录带版本和范围校验。route enable即时修改RAM，config save显式保存，config load重新读取并应用，config defaults恢复RAM默认值。启动加载在通信适配器启动前完成，缺失或非法配置采用管理开关全开，USB供电仍默认关闭。卷挂载失败时已加载配置继续生效，storage retry保留当前RAM端口状态，恢复后通过config load读取已保存配置。
+
+日志和回放为两个独立LittleFS实例，挂载路径/lfs/log和/lfs/replay。首次空白卷挂载失败后，通过明确维护命令格式化所选卷。storage log on手动启动原生FS logging，文本日志按64 KiB轮转、最多64个。后端启用后本次启动保持日志卷挂载，重启后可在日志启用前格式化。
 
 ```text
 version
@@ -66,16 +80,24 @@ links can
 links rs485
 usb status
 kernel thread stacks
+config show
 route enable rs485 off
-route enable rs485 on
+config save
+config load
+config defaults
+storage status
+storage retry
+storage format log ERASE
+storage format replay ERASE
+storage test log
+storage test replay
+storage log on
 ```
 
-ready不证明外部接线/ACK正确。管理开关仅存RAM；RS485地址是目的地址，不能据此认证来源。
+format会擦除所选卷现有内容，执行前保存需要保留的文件。storage test创建固定文件并写入、同步、回读和清理，同名文件已存在时返回错误。NVS使用原生恢复和垃圾回收流程，两个LittleFS卷挂载采用NO_FORMAT。操作及分区见[M5存储说明](docs/M5_STORAGE.md)。
 
-## 上板与后续
+## 验收与后续
 
-按 [测试顺序](docs/HARDWARE_TEST_SEQUENCE.md) **M0→M1→M2→M3→M4**，每阶段独立记录后再扩展。M4为T30～T38；使用 [实测模板](docs/HARDWARE_RESULTS_TEMPLATE.md)。M0基础操作见 [BRINGUP](docs/BRINGUP.md)，当前结果见 [M4状态](docs/M4_STATUS.md)，需求修订见 [SRS V1.5-M4](docs/SRS_V1.5-M4.md)。
+按[实板测试顺序](docs/HARDWARE_TEST_SEQUENCE.md)执行M0→M1→M2→M3→M4→M5。M5从T39开始，使用[结果模板](docs/HARDWARE_RESULTS_TEMPLATE.md)记录板号、镜像SHA、RTT、抓包、波形和栈水位。基础SWD/RTT操作见[BRINGUP](docs/BRINGUP.md)，本轮结果见[M5状态](docs/M5_STATUS.md)，需求见[SRS V1.6-M5](docs/SRS_V1.6-M5.md)。
 
-`firmware/scripts/rs485_tool.py selftest`或`vectors --output <目录>`只做离线校验/向量生成，不控制串口。实板使用支持原始ADU和可配置间隔的测试仪，避免工具重复追加CRC；1024 B五片需在2 s内发送，不能逐帧手工点击。
-
-下一步settings/NVS、LittleFS，再MCUmgr/MCUboot及健壮性。当前256 KiB静态预算余量很小，存储接入前先核算资源并核定Flash分区、擦除边界、独立引导状态区及LittleFS挂载方式。
+MCUmgr文件传输、网络和总线参数动态配置、MCUboot签名升级、对时和watchdog在后续里程碑逐项接入。内部双镜像、独立引导状态区与擦除布局在升级接入前核定。

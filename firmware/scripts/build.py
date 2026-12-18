@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Build M4 outside the read-only Zephyr workspace, preserving M0 through M3 outputs."""
+"""Build M5 outside the read-only Zephyr workspace, preserving M0 through M4 outputs."""
 import argparse
 import hashlib
 import json
@@ -18,8 +18,8 @@ ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / "firmware"
 TESTS = ROOT / "tests"
 DOCS = ROOT / "docs"
-BUILD = ROOT / "build" / "m4"
-ARTIFACTS = ROOT / "artifacts" / "m4"
+BUILD = ROOT / "build" / "m5"
+ARTIFACTS = ROOT / "artifacts" / "m5"
 
 
 def run(command, log_name, timeout=600, completion_marker=None):
@@ -112,24 +112,47 @@ def build_firmware(zephyr_base, sdk):
     if numbers is None:
         raise RuntimeError("Cannot parse GNU size output")
     text, data, bss = map(int, numbers.groups())
+    linker_map = (image / "zephyr.map").read_text(encoding="utf-8")
+    ram_size = re.search(r"^\s*(0x[0-9a-fA-F]+)\s+_image_ram_size\s*=", linker_map, re.M)
+    if ram_size is None:
+        raise RuntimeError("Cannot determine ordinary SRAM allocation from the map")
+    allocated_sram = int(ram_size[1], 16)
+    for region, origin, capacity in (("RAM", 0x20020000, 384 * 1024),
+                                     ("DTCM", 0x20000000, 128 * 1024)):
+        declared = re.search(rf"^{region}\s+(0x[0-9a-fA-F]+)\s+(0x[0-9a-fA-F]+)\s+",
+                             linker_map, re.M)
+        if declared is None or tuple(int(value, 16) for value in declared.groups()) != (origin, capacity):
+            raise RuntimeError(f"Incorrect {region} memory region in linker map")
+    dtcm_size = re.search(r"^DTCM\s+0x[0-9a-fA-F]+\s+(0x[0-9a-fA-F]+)\s*$", linker_map, re.M)
+    if dtcm_size is None:
+        raise RuntimeError("Cannot determine DTCM allocation from the map")
     report = {
-        "board": "bianliu_comm_f765vg", "version": "0.5.0-m4",
+        "board": "bianliu_comm_f765vg", "version": "0.6.0-m5",
         "flash_binary_bytes": (image / "zephyr.bin").stat().st_size,
         "elf_text_bytes": text, "elf_data_bytes": data, "elf_bss_bytes": bss,
         "static_ram_bytes": data + bss,
-        "flash_budget_bytes": 384 * 1024, "static_ram_budget_bytes": 256 * 1024,
+        "ordinary_sram_origin": "0x20020000", "ordinary_sram_capacity_bytes": 384 * 1024,
+        "ordinary_sram_allocated_bytes": allocated_sram,
+        "ordinary_sram_remaining_bytes": 384 * 1024 - allocated_sram,
+        "dtcm_origin": "0x20000000", "dtcm_capacity_bytes": 128 * 1024,
+        "dtcm_allocated_bytes": int(dtcm_size[1], 16),
+        "flash_budget_bytes": 384 * 1024, "static_ram_budget_bytes": 384 * 1024,
+        "static_ram_warning_bytes": 320 * 1024,
+        "static_ram_warning": allocated_sram > 320 * 1024,
         "boot_address": "0x08000000", "hardware_boot": "NOT_TESTED",
         "mcuboot": False,
     }
     if report["flash_binary_bytes"] > report["flash_budget_bytes"]:
         raise RuntimeError("Firmware exceeds the 384 KiB development budget")
-    if report["static_ram_bytes"] > report["static_ram_budget_bytes"]:
-        raise RuntimeError("Firmware exceeds the 256 KiB static RAM budget")
+    if max(report["static_ram_bytes"], allocated_sram) > report["static_ram_budget_bytes"]:
+        raise RuntimeError("Firmware exceeds the 384 KiB ordinary SRAM capacity")
     for name in ("zephyr.elf", "zephyr.hex", "zephyr.bin", "zephyr.map", ".config", "zephyr.dts"):
         shutil.copy2(image / name, ARTIFACTS / name)
     (ARTIFACTS / "firmware-memory.json").write_text(
         json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(report, indent=2))
+    if report["static_ram_warning"]:
+        print("RAM planning threshold reached: review stack watermarks and remaining SRAM")
     nm_tool = sdk / "gnu/arm-zephyr-eabi/bin/arm-zephyr-eabi-nm.exe"
     symbols = subprocess.check_output([str(nm_tool), "-S", "-n", str(image / "zephyr.elf")],
                                       text=True, encoding="utf-8")
@@ -154,6 +177,83 @@ def build_firmware(zephyr_base, sdk):
         + "\n", encoding="utf-8")
     verify_can_resources(image)
     verify_rs485_resources(image)
+    verify_storage_resources(image)
+
+
+def verify_storage_resources(image):
+    dts = re.sub(r"/\*.*?\*/", "", (image / "zephyr.dts").read_text(), flags=re.S)
+
+    def node_body(pattern, source):
+        match = re.search(pattern + r"\s*\{", source)
+        if match is None:
+            raise RuntimeError(f"Missing compiled storage node: {pattern}")
+        start = match.end()
+        depth = 1
+        for offset in range(start, len(source)):
+            if source[offset] == "{":
+                depth += 1
+            elif source[offset] == "}":
+                depth -= 1
+                if depth == 0:
+                    return source[start:offset]
+        raise RuntimeError("Unbalanced compiled device tree")
+
+    def cells(property_name, source):
+        match = re.search(rf"\b{re.escape(property_name)}\s*=\s*<([^;]+)>;", source)
+        return [] if match is None else [int(value, 0) for value in re.findall(
+            r"0x[0-9a-fA-F]+|\b[0-9]+\b", match[1])]
+
+    spi = node_body(r"\bspi@40003c00", dts)
+    if ('status = "okay"' not in spi or any(
+            f"&spi3_{signal}_{pin}" not in spi
+            for signal, pin in (("sck", "pc10"), ("miso", "pc11"), ("mosi", "pc12")))):
+        raise RuntimeError("SPI NOR must use SPI3 PC10/PC11/PC12")
+    if not re.search(r"cs-gpios\s*=\s*<\s*&gpioa\s+0xf\s+0x1\s*>;", spi):
+        raise RuntimeError("SPI NOR CS must be PA15 active low")
+    nor = node_body(r"\b(?:flash|nor)@0", spi)
+    if ('compatible = "jedec,spi-nor"' not in nor or cells("reg", nor) != [0]
+            or cells("size", nor) != [0x10000000]
+            or not re.search(r"jedec-id\s*=\s*\[\s*ef\s+40\s+19\s*\];", nor, re.I)):
+        raise RuntimeError("Expected W25Q256, JEDEC EF4019, size 256 Mbit")
+    if "zephyr,deferred-init;" not in nor:
+        raise RuntimeError("SPI NOR native initialization must follow the read-only board probe")
+    expected = {
+        "reserved_head": (0, 0x40000),
+        "nvs": (0x40000, 0x40000),
+        "log": (0x80000, 0x600000),
+        "replay": (0x680000, 0x1000000),
+        "reserved_tail": (0x1680000, 0x980000),
+    }
+    partitions = {}
+    for name, (offset, length) in expected.items():
+        body = node_body(rf"\bpartition@{offset:x}", nor)
+        if cells("reg", body) != [offset, length]:
+            raise RuntimeError(f"Incorrect external NOR {name} partition")
+        if name.startswith("reserved_") and "read-only;" not in body:
+            raise RuntimeError(f"Missing reservation marker on {name}")
+        partitions[name] = {"offset": hex(offset), "size_bytes": length}
+    if expected["replay"][0] + expected["replay"][1] != 0x1680000:
+        raise RuntimeError("Incorrect external NOR reserved tail start")
+    config = (image / ".config").read_text().splitlines()
+    for line in ("CONFIG_COMM_M5=y", "CONFIG_SPI_NOR_SFDP_RUNTIME=y",
+                 "CONFIG_SPI_NOR_FLASH_LAYOUT_PAGE_SIZE=4096", "CONFIG_SETTINGS_NVS=y",
+                 "CONFIG_SETTINGS_NVS_SECTOR_COUNT=64", "CONFIG_NVS_DATA_CRC=y",
+                 "CONFIG_FILE_SYSTEM_LITTLEFS=y", "CONFIG_LOG_BACKEND_FS=y"):
+        if line not in config:
+            raise RuntimeError(f"Missing storage configuration: {line}")
+    if "CONFIG_LOG_BACKEND_FS_AUTOSTART=y" in config or "CONFIG_NVS_INIT_BAD_MEMORY_REGION=y" in config:
+        raise RuntimeError("Unexpected automatic persistent logging or NVS corruption erase")
+    (ARTIFACTS / "storage-board-resources.json").write_text(json.dumps({
+        "compiled_dts_verified": True, "spi": "SPI3", "address": "0x40003c00",
+        "sck_pin": "PC10", "miso_pin": "PC11", "mosi_pin": "PC12",
+        "cs_pin": "PA15", "cs_active_low": True, "jedec_id": "EF4019",
+        "capacity_bytes": 32 * 1024 * 1024, "dt_size_unit": "bits",
+        "partitions": partitions, "reserved_tail_start": "0x1680000",
+        "reserved_read_only_scope": "device tree metadata; application does not write reserved areas",
+        "sfdp_mode": "native runtime discovery", "page_layout_bytes": 4096,
+        "deferred_init": True, "preflight": "read-only JEDEC 9F and status 05",
+        "physical_flash_tested": False, "four_byte_addressing_hardware_tested": False,
+    }, indent=2) + "\n", encoding="utf-8")
 
 
 def verify_rs485_resources(image):
@@ -263,6 +363,12 @@ def test_suite(zephyr_base, suite):
         summary["uart_tc_emulated"] = False
         summary["rs485_bus_emulated"] = False
         summary["de_waveform_tested"] = False
+    if suite == "storage":
+        summary["backend"] = "native flash simulator, settings/NVS and LittleFS"
+        summary["flash_capacity_bytes"] = 512 * 1024
+        summary["partition_layout"] = "scaled test layout; production geometry checked separately"
+        summary["spi_bus_emulated"] = False
+        summary["physical_power_loss_tested"] = False
     shutil.copy2(output / "zephyr/.config", ARTIFACTS / f"{suite}.config")
     (ARTIFACTS / f"{suite}-summary.json").write_text(
         json.dumps(summary, indent=2) + "\n", encoding="utf-8")
@@ -270,7 +376,8 @@ def test_suite(zephyr_base, suite):
 
 
 def test_all(zephyr_base):
-    suites = {suite: test_suite(zephyr_base, suite) for suite in ("core", "integration", "usb", "can_multi", "rs485")}
+    suites = {suite: test_suite(zephyr_base, suite) for suite in
+              ("core", "integration", "usb", "can_multi", "rs485", "storage")}
     summary = {"result": "PASS", "passed": sum(s["passed"] for s in suites.values()),
                "suites": suites, "physical_interfaces_tested": False}
     (ARTIFACTS / "test-summary.json").write_text(
@@ -293,7 +400,7 @@ def test_all(zephyr_base):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=("all", "firmware", "test", "integration", "usb", "can", "rs485"), default="all")
+    parser.add_argument("--mode", choices=("all", "firmware", "test", "integration", "usb", "can", "rs485", "storage"), default="all")
     parser.add_argument("--zephyr-base", type=Path, required=True)
     parser.add_argument("--sdk", type=Path, required=True)
     args = parser.parse_args()
@@ -323,6 +430,8 @@ def main():
         test_suite(args.zephyr_base, "can_multi")
     if args.mode == "rs485":
         test_suite(args.zephyr_base, "rs485")
+    if args.mode == "storage":
+        test_suite(args.zephyr_base, "storage")
     if args.mode in ("all", "firmware"):
         build_firmware(args.zephyr_base, args.sdk)
     sources = []

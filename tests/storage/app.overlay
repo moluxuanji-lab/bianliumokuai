@@ -1,0 +1,40 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/ {
+	aliases {
+		comm-flash = &sim_flash_controller;
+	};
+
+	chosen {
+		zephyr,settings-partition = &storage_partition;
+	};
+
+};
+
+&sim_flash_controller {
+	erase-value = <0xff>;
+};
+
+&flash_sim0 {
+	reg = <0x0 0x80000>;
+	erase-block-size = <4096>;
+	write-block-size = <1>;
+
+	partitions {
+		/delete-node/ partition@0;
+		/* Test geometry is scaled to fit the QEMU board's RAM. */
+		storage_partition: partition@8000 {
+			label = "settings";
+			reg = <0x8000 0x10000>;
+		};
+
+		log_partition: partition@18000 {
+			label = "log";
+			reg = <0x18000 0x20000>;
+		};
+
+		replay_partition: partition@38000 {
+			label = "replay";
+			reg = <0x38000 0x40000>;
+		};
+	};
+};

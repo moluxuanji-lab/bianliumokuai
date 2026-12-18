@@ -6,6 +6,7 @@
 #include <comm/links.h>
 #include <comm/usb_link.h>
 #include <comm/rs485_link.h>
+#include <comm/storage.h>
 
 LOG_MODULE_REGISTER(comm_main, LOG_LEVEL_INF);
 
@@ -42,6 +43,14 @@ int main(void)
 		LOG_ERR("Router initialization failed");
 		fault = true;
 	}
+	if (IS_ENABLED(CONFIG_COMM_M5)) {
+		int err = comm_storage_init();
+
+		if (err != 0) {
+			LOG_WRN("Storage degraded (%d); routing continues; no automatic LittleFS format",
+				err);
+		}
+	}
 	if (IS_ENABLED(CONFIG_COMM_M1)) {
 		int err = comm_udp_link_start();
 
@@ -74,7 +83,7 @@ int main(void)
 			LOG_ERR("RS485 adapter unavailable (%d)", err);
 		}
 	}
-	LOG_INF("Bianliu %s: M4 adapters initialized; hardware validation pending", COMM_APP_VERSION);
+	LOG_INF("Bianliu %s: M5 initialized; hardware validation pending", COMM_APP_VERSION);
 	LOG_INF("USB VBUS disabled; RS485 DE defaults inactive; D6 indicates degraded mode");
 	while (true) {
 		if (led_ready) {

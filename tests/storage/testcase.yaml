@@ -1,0 +1,5 @@
+tests:
+  bianliu.storage.native:
+    platform_allow: mps2/an385
+    tags: settings nvs littlefs storage router
+    harness: ztest
