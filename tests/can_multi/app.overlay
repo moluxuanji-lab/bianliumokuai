@@ -1,0 +1,23 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/ {
+	aliases {
+		comm-can1 = &test_can1;
+		comm-can2 = &test_can2;
+		comm-can = &test_can3;
+	};
+	test_can1: test-can1 {
+		compatible = "zephyr,can-loopback";
+		bitrate = <500000>;
+		status = "okay";
+	};
+	test_can2: test-can2 {
+		compatible = "zephyr,can-loopback";
+		bitrate = <500000>;
+		status = "okay";
+	};
+	test_can3: test-can3 {
+		compatible = "zephyr,can-loopback";
+		bitrate = <500000>;
+		status = "okay";
+	};
+};

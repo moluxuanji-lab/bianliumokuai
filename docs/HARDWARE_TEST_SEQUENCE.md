@@ -1,6 +1,6 @@
 # 实板到货后的验证顺序
 
-当前均为 **待实板验证**。先用原 M0 镜像确认硬件基础，再加载 M1，独立验收后再加载 M2；每次烧录会替换现有开发应用。所有镜像从 0x08000000 启动，不修改 option bytes。正式目录为 Project/FireSystem/bianliumokuai/firmware，桌面旧副本不作为开发入口。
+当前均为 **待实板验证**。依次使用M0 → M1 → M2 → M3镜像，每阶段独立验收并保存结果后再扩展；每次烧录会替换现有开发应用。所有镜像从0x08000000启动，不修改option bytes。正式目录为Project/FireSystem/bianliumokuai/firmware，桌面旧副本不作为开发入口。
 
 | 编号 | 操作 | 通过条件 |
 | --- | --- | --- |
@@ -25,6 +25,15 @@
 | T18 | 分别测试DTR下降、挂起/断线、配置后reset、route enable usb off/on、usb power off | 清应用队列，USB锁定，不能重新开启；系统复位后再开新会话；无旧代次数据进入新会话 |
 | T19 | 停止Host读取造成发送背压或使用调试注入故障，持续ETH/CAN3流量 | USB驱动接收超时200 ms后隔离；tx_enqueued与驱动接收计数分离；不把驱动接收称为DSP确认 |
 | T20 | 单会话30 min混合载荷压力，并在会话结束后复位 | 保存USB抓包、载荷比对、统计、栈水位；无错误复位；真实性能及实时性有测量证据 |
+| T21 | 保存M2验收结果后加载artifacts/m3/zephyr.hex，USB仍关闭 | version=0.4.0-m3，RTT/ETH/CAN3保留；PC7/PD8低；CAN1/CAN2状态可查询 |
+| T22 | 分别核对CAN1 PD0/PD1、CAN2 PB5/PB6的收发方向、隔离侧电源、共地与各自终端，接入三个独立通道 | 三口500 kbit/s、标准11位ID、DLC8；links can显示原生时钟/状态和错误计数；有对端ACK后无持续错误 |
+| T23 | CAN1业务off/on期间，持续CAN2→CAN3及CAN3→CAN2；再互换CAN1/CAN2 | CAN1关闭不影响CAN2共享时钟与过滤器；各自错误计数与过滤匹配独立；不靠修改原生驱动解决不匹配 |
+| T24 | CAN1/CAN2各发送0/1/1024 B输入0x4xx，核对CAN3输出0x5xx；CAN3反向发送同样载荷 | 四条合法CAN间转发路径完整、CRC与载荷一致；CAN1与CAN2同侧不互送；USB关闭时不投递USB |
+| T25 | 两路上位机CAN同时使用相同消息ID与token，发送不同载荷 | CAN3收到两条独立完整消息，无拼接污染；保留各来源内顺序，不要求跨来源固定顺序或去重 |
+| T26 | 对单口注入CRC错、非法DLC/序号、缺片及1 s半包超时，其他口发送正常消息 | 只影响该口重组，统计正确，下一合法消息恢复；其他CAN、ETH和RTT持续工作 |
+| T27 | 单口移除对端ACK或受控制造总线关闭，持续其他CAN双向流量，再恢复对端 | 受影响口每帧100 ms完成期限、250 ms退避；完整消息不重传；其他口不等待该完成sem；实测bus-off/ABOM恢复及真实时延 |
+| T28 | 半包或发送中route enable can1/can2 off/on，含快速切换 | 旧代次RX半包与待发消息失效，已提交单帧允许在关闭中结束；不继续旧消息后续分片，其他口不清队列 |
+| T29 | 三路CAN加ETH并发30 min混合载荷，USB仅在M2电气验收后加入；执行kernel thread stacks | 保存各口抓包/错误/丢弃、实际吞吐与时延、CAN_RX/三路TX/USB/网络/ISR栈余量；无异常复位、CRC污染或共享过滤器串扰，记录资源瓶颈 |
 
 T00 原理图中的 VCAP1/VCAP2 未画出连接，必须核实实物；T04 的 PHY 地址1依据原理图 strap 推定，若实板不一致，应核对原理图与实物后修改应用 overlay，不能通过修改 Zephyr 驱动掩盖。
 
@@ -48,6 +57,6 @@ CAN JSON 的 `frames` 数组每项包含 `id`、`dlc`、`data`。把生成的帧
 
 ## 结果记录
 
-每步记录：日期、实板编号、固件 SHA-256、测试设备/版本、载荷与报文、预期、实际、通过/失败、RTT/抓包文件路径。建议把现场证据放入 `hardware-results/<板号>/<日期>/`，保留 M0/M1/M2 的原始镜像与 SHA 清单。逐项填写 HARDWARE_RESULTS_TEMPLATE.md。
+每步记录：日期、实板编号、固件SHA-256、测试设备/版本、载荷与报文、预期、实际、通过/失败、RTT/抓包文件路径。现场证据放入 `hardware-results/<板号>/<日期>/`，保留M0/M1/M2/M3原始镜像与SHA清单。逐项填写HARDWARE_RESULTS_TEMPLATE.md。
 
-如果需要重建 M0/M1，把对应 milestones 中的源码复制到新的独立目录，排除 build/artifacts，再运行其中构建脚本，避免覆盖归档证据。M2 当前脚本只写 build/m2、artifacts/m2。M2详细限制和PC命令见 M2_USB.md。
+重建M0/M1/M2时，把对应milestones中的源码复制到新的独立目录，排除build/artifacts，再运行其中脚本，避免覆盖归档证据。M3当前脚本只写build/m3、artifacts/m3。USB限制与PC命令见M2_USB.md，三路CAN共享资源与协议见M3_CAN.md；CAN JSON向量在三口通用，方向均相对本MCU定义。

@@ -6,6 +6,7 @@
 #include <zephyr/shell/shell.h>
 #include <zephyr/device.h>
 #include <zephyr/net/phy.h>
+#include <zephyr/drivers/can.h>
 #include <comm/router.h>
 #include <comm/links.h>
 #include <comm/usb_link.h>
@@ -16,7 +17,7 @@ static int cmd_version(const struct shell *shell, size_t argc, char **argv)
 {
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
-	shell_print(shell, "bianliu_comm %s; protocol=1; phase=M2", COMM_APP_VERSION);
+	shell_print(shell, "bianliu_comm %s; protocol=1; phase=M3", COMM_APP_VERSION);
 	return 0;
 }
 
@@ -31,7 +32,7 @@ static int cmd_status(const struct shell *shell, size_t argc, char **argv)
 		shell_error(shell, "Router unavailable (%d)", err);
 		return err;
 	}
-	shell_print(shell, "phase=M2 uptime_ms=%lld adapters=eth,can3,usb ingress=%u/%u",
+	shell_print(shell, "phase=M3 uptime_ms=%lld adapters=eth,can1,can2,can3,usb ingress=%u/%u",
 		    (long long)k_uptime_get(), snapshot.ingress_pending, COMM_QUEUE_DEPTH);
 	for (enum comm_port i = COMM_PORT_ETH; i < COMM_PORT_COUNT; i++) {
 		shell_print(shell, "%s enabled=%u ready=%u tx_queue=%u/%u", comm_port_name(i),
@@ -103,11 +104,13 @@ SHELL_STATIC_SUBCMD_SET_CREATE(route_commands,
 
 static int cmd_links(const struct shell *shell, size_t argc, char **argv)
 {
-	const enum comm_port ports[] = {COMM_PORT_ETH, COMM_PORT_CAN3, COMM_PORT_USB};
+	const enum comm_port ports[] = {
+		COMM_PORT_ETH, COMM_PORT_CAN1, COMM_PORT_CAN2, COMM_PORT_CAN3, COMM_PORT_USB
+	};
 
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
-	shell_print(shell, "IPv4=%s UDP=%u peer=%s:%u CAN3 RX=0x4xx TX=0x5xx",
+	shell_print(shell, "IPv4=%s UDP=%u peer=%s:%u CAN1/2/3 RX=0x4xx TX=0x5xx",
 		    CONFIG_COMM_IPV4_ADDR, CONFIG_COMM_UDP_PORT, CONFIG_COMM_UDP_PEER_ADDR,
 		    CONFIG_COMM_UDP_PEER_PORT);
 	for (size_t i = 0U; i < ARRAY_SIZE(ports); i++) {
@@ -157,13 +160,51 @@ static int cmd_phy(const struct shell *shell, size_t argc, char **argv)
 	return 0;
 }
 
+static int cmd_can(const struct shell *shell, size_t argc, char **argv)
+{
+	const struct device *const devices[] = {
+		DEVICE_DT_GET(DT_ALIAS(comm_can1)), DEVICE_DT_GET(DT_ALIAS(comm_can2)),
+		DEVICE_DT_GET(DT_ALIAS(comm_can)),
+	};
+
+	ARG_UNUSED(argc);
+	ARG_UNUSED(argv);
+	for (size_t i = 0U; i < ARRAY_SIZE(devices); i++) {
+		const struct device *dev = devices[i];
+		struct can_bus_err_cnt errors = {0};
+		enum can_state state = CAN_STATE_STOPPED;
+		uint32_t clock = 0U;
+
+		if (!device_is_ready(dev)) {
+			shell_error(shell, "CAN%u device initialization failed", (unsigned int)i + 1U);
+			continue;
+		}
+		int err = can_get_state(dev, &state, &errors);
+
+		if (err == 0) {
+			err = can_get_core_clock(dev, &clock);
+		}
+		if (err != 0) {
+			shell_error(shell, "CAN%u diagnostic failed (%d)", (unsigned int)i + 1U, err);
+			continue;
+		}
+		shell_print(shell, "CAN%u state=%u tx_error=%u rx_error=%u clock_hz=%u "
+			    "max_std_filters=%d max_ext_filters=%d",
+			    (unsigned int)i + 1U, (unsigned int)state, errors.tx_err_cnt,
+			    errors.rx_err_cnt, clock, can_get_max_filters(dev, false),
+			    can_get_max_filters(dev, true));
+	}
+	return 0;
+}
+
 SHELL_STATIC_SUBCMD_SET_CREATE(link_commands,
 	SHELL_CMD_ARG(status, NULL, "Show transport configuration and counters", cmd_links, 1, 0),
 	SHELL_CMD_ARG(phy, NULL, "Read PHY ID and native link state", cmd_phy, 1, 0),
+	SHELL_CMD_ARG(can, NULL, "Read native CAN1/2/3 state and error counters", cmd_can, 1, 0),
 	SHELL_SUBCMD_SET_END
 );
-SHELL_CMD_ARG_REGISTER(links, &link_commands, "M1 transport diagnostics", cmd_links, 1, 0);
-SHELL_CMD_ARG_REGISTER(status, NULL, "Show M2 status", cmd_status, 1, 0);
+SHELL_CMD_ARG_REGISTER(links, &link_commands, "Transport diagnostics", cmd_links, 1, 0);
+SHELL_CMD_ARG_REGISTER(status, NULL, "Show M3 status", cmd_status, 1, 0);
 SHELL_CMD_ARG_REGISTER(version, NULL, "Show firmware and protocol version", cmd_version, 1, 0);
 SHELL_CMD_REGISTER(route, &route_commands, "Communication router", NULL);
 

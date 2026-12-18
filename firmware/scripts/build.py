@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Build M2 outside the read-only Zephyr workspace, preserving M0 and M1 outputs."""
+"""Build M3 outside the read-only Zephyr workspace, preserving M0/M1/M2 outputs."""
 import argparse
 import hashlib
 import json
@@ -18,8 +18,8 @@ ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / "firmware"
 TESTS = ROOT / "tests"
 DOCS = ROOT / "docs"
-BUILD = ROOT / "build" / "m2"
-ARTIFACTS = ROOT / "artifacts" / "m2"
+BUILD = ROOT / "build" / "m3"
+ARTIFACTS = ROOT / "artifacts" / "m3"
 
 
 def run(command, log_name, timeout=600, completion_marker=None):
@@ -97,7 +97,9 @@ def configure(source, output, board, zephyr_base):
                     "warning: Not secure symbol TEST_RANDOM_GENERATOR is enabled."]
     if warnings:
         raise RuntimeError("Configuration emitted a warning; inspect the configure log")
-    run(["cmake", "--build", output, "--parallel", "4"], f"{output.name}-build.log")
+    built = run(["cmake", "--build", output, "--parallel", "4"], f"{output.name}-build.log")
+    if output.name == "firmware" and re.search(r"\bwarning:", built, re.I):
+        raise RuntimeError("Production compilation emitted a warning; inspect firmware-build.log")
 
 
 def build_firmware(zephyr_base, sdk):
@@ -111,7 +113,7 @@ def build_firmware(zephyr_base, sdk):
         raise RuntimeError("Cannot parse GNU size output")
     text, data, bss = map(int, numbers.groups())
     report = {
-        "board": "bianliu_comm_f765vg", "version": "0.3.0-m2",
+        "board": "bianliu_comm_f765vg", "version": "0.4.0-m3",
         "flash_binary_bytes": (image / "zephyr.bin").stat().st_size,
         "elf_text_bytes": text, "elf_data_bytes": data, "elf_bss_bytes": bss,
         "static_ram_bytes": data + bss,
@@ -150,6 +152,52 @@ def build_firmware(zephyr_base, sdk):
     (ARTIFACTS / "dma-placement.json").write_text(
         json.dumps({"verified": True, "symbols": dma, "hardware_stress_tested": False}, indent=2)
         + "\n", encoding="utf-8")
+    verify_can_resources(image)
+
+
+def verify_can_resources(image):
+    dts = re.sub(r"/\*.*?\*/", "", (image / "zephyr.dts").read_text(), flags=re.S)
+    expected = (
+        ("can1", 0x40006400, 1 << 25, (19, 20, 21, 22), "pd0", "pd1"),
+        ("can2", 0x40006800, (1 << 25) | (1 << 26), (63, 64, 65, 66), "pb5", "pb6"),
+        ("can3", 0x40003400, 1 << 13, (104, 105, 106, 107), "pb3", "pb4"),
+    )
+    resources = {}
+    for name, address, clock_mask, irqs, rx_pin, tx_pin in expected:
+        match = re.search(rf"\bcan@{address:x}\s*\{{(.*?)\}};", dts, re.S)
+        if match is None:
+            raise RuntimeError(f"Missing compiled CAN node: {name}")
+        body = match.group(1)
+
+        def cells(property_name):
+            value = re.search(rf"\b{property_name}\s*=([^;]+);", body)
+            if value is None:
+                raise RuntimeError(f"Missing {name} property {property_name}")
+            return [int(n, 0) for n in re.findall(r"0x[0-9a-fA-F]+|\b[0-9]+\b", value[1])]
+
+        if (cells("reg") != [address, 0x400] or cells("clocks") != [0x40, clock_mask]
+                or cells("interrupts") != [v for irq in irqs for v in (irq, 0)]
+                or cells("bitrate") != [500000] or 'status = "okay"' not in body
+                or f"&{name}_rx_{rx_pin}" not in body or f"&{name}_tx_{tx_pin}" not in body):
+            raise RuntimeError(f"Unexpected compiled CAN resources: {name}")
+        if name == "can2" and cells("master-can-reg") != [0x40006400]:
+            raise RuntimeError("CAN2 shared-filter master address is incorrect")
+        resources[name] = {"address": hex(address), "clock_bus": "APB1",
+                           "clock_mask": hex(clock_mask), "irqs": irqs,
+                           "rx_pin": rx_pin.upper(), "tx_pin": tx_pin.upper(),
+                           "filter_master": "can1" if name == "can2" else name}
+    config = (image / ".config").read_text()
+    for line in ("CONFIG_CAN_STM32_BXCAN_MAX_STD_ID_FILTERS=2",
+                 "CONFIG_CAN_STM32_BXCAN_MAX_EXT_ID_FILTERS=1", "CONFIG_COMM_M3=y"):
+        if line not in config.splitlines():
+            raise RuntimeError(f"Unexpected CAN configuration: {line}")
+    (ARTIFACTS / "can-board-resources.json").write_text(json.dumps({
+        "compiled_dts_verified": True, "resources": resources,
+        "standard_filters_per_controller": 2, "extended_filters_per_controller": 1,
+        "application_standard_filters_per_controller": 1,
+        "application_extended_filters_per_controller": 0,
+        "physical_interfaces_tested": False, "shared_filter_clock_hardware_tested": False,
+    }, indent=2) + "\n", encoding="utf-8")
 
 
 def test_suite(zephyr_base, suite):
@@ -168,6 +216,10 @@ def test_suite(zephyr_base, suite):
         summary["backend"] = "test-only device backend; same production USB adapter/router code"
         summary["usb_bus_emulated"] = False
         summary["enumeration_tested"] = False
+    if suite == "can_multi":
+        summary["backend"] = "three independent native Zephyr CAN loopback devices"
+        summary["bxcan_registers_emulated"] = False
+        summary["shared_filter_clock_hardware_tested"] = False
     shutil.copy2(output / "zephyr/.config", ARTIFACTS / f"{suite}.config")
     (ARTIFACTS / f"{suite}-summary.json").write_text(
         json.dumps(summary, indent=2) + "\n", encoding="utf-8")
@@ -175,7 +227,7 @@ def test_suite(zephyr_base, suite):
 
 
 def test_all(zephyr_base):
-    suites = {suite: test_suite(zephyr_base, suite) for suite in ("core", "integration", "usb")}
+    suites = {suite: test_suite(zephyr_base, suite) for suite in ("core", "integration", "usb", "can_multi")}
     summary = {"result": "PASS", "passed": sum(s["passed"] for s in suites.values()),
                "suites": suites, "physical_interfaces_tested": False}
     (ARTIFACTS / "test-summary.json").write_text(
@@ -195,7 +247,7 @@ def test_all(zephyr_base):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=("all", "firmware", "test", "integration", "usb"), default="all")
+    parser.add_argument("--mode", choices=("all", "firmware", "test", "integration", "usb", "can"), default="all")
     parser.add_argument("--zephyr-base", type=Path, required=True)
     parser.add_argument("--sdk", type=Path, required=True)
     args = parser.parse_args()
@@ -221,6 +273,8 @@ def main():
         test_suite(args.zephyr_base, "integration")
     if args.mode == "usb":
         test_suite(args.zephyr_base, "usb")
+    if args.mode == "can":
+        test_suite(args.zephyr_base, "can_multi")
     if args.mode in ("all", "firmware"):
         build_firmware(args.zephyr_base, args.sdk)
     sources = []

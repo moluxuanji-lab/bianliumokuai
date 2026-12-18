@@ -47,9 +47,16 @@ int main(void)
 		if (err != 0) {
 			LOG_ERR("UDP adapter unavailable (%d)", err);
 		}
-		err = comm_can_link_start();
-		if (err != 0) {
-			LOG_ERR("CAN3 adapter unavailable (%d)", err);
+		const enum comm_port can_ports[] = {COMM_PORT_CAN1, COMM_PORT_CAN2, COMM_PORT_CAN3};
+
+		for (size_t i = 0U; i < ARRAY_SIZE(can_ports); i++) {
+			if (!IS_ENABLED(CONFIG_COMM_M3) && can_ports[i] != COMM_PORT_CAN3) {
+				continue;
+			}
+			err = comm_can_port_start(can_ports[i]);
+			if (err != 0) {
+				LOG_ERR("%s adapter unavailable (%d)", comm_port_name(can_ports[i]), err);
+			}
 		}
 	}
 	if (IS_ENABLED(CONFIG_COMM_M2) && !fault) {
@@ -59,7 +66,7 @@ int main(void)
 			LOG_ERR("USB adapter unavailable (%d)", err);
 		}
 	}
-	LOG_INF("Bianliu %s: M2 adapters initialized; hardware validation pending", COMM_APP_VERSION);
+	LOG_INF("Bianliu %s: M3 adapters initialized; hardware validation pending", COMM_APP_VERSION);
 	LOG_INF("USB VBUS disabled; RS485 DE inactive; D6 indicates degraded mode");
 	while (true) {
 		if (led_ready) {

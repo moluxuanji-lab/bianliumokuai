@@ -5,6 +5,11 @@ source "Kconfig.zephyr"
 
 menu "Communication router"
 
+config COMM_M3
+	bool "CAN1 and CAN2 adapters alongside CAN3"
+	depends on COMM_M1 && CAN
+	default n
+
 config COMM_M2
 	bool "USB business CDC adapter"
 	depends on COMM_M1 && USB_DEVICE_STACK_NEXT

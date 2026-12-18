@@ -24,6 +24,8 @@ struct comm_link_snapshot {
 };
 
 int comm_can_link_start(void);
+/* Independent native CAN adapter. CAN1/CAN2 require CONFIG_COMM_M3. */
+int comm_can_port_start(enum comm_port port);
 int comm_udp_link_start(void);
 void comm_link_count(enum comm_port port, enum comm_link_counter counter);
 int comm_link_snapshot(enum comm_port port, struct comm_link_snapshot *snapshot);

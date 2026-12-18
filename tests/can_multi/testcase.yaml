@@ -1,0 +1,5 @@
+tests:
+  bianliu.can.multi:
+    platform_allow: mps2/an385
+    tags: can router
+    harness: ztest
