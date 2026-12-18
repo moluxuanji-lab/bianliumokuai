@@ -2,9 +2,11 @@
 
 状态：**未执行实板烧录、启动或电气验证。** QEMU 只验证通用代码行为。
 
+本页用于第一步 M0 验收。当前根目录源码已是 M2，直接使用保留的 `artifacts/m0` 镜像完成本页步骤，再按 [完整测试顺序](HARDWARE_TEST_SEQUENCE.md) 验收 M1/M2。不要用当前根目录构建脚本生成 M0。
+
 1. 核对实板型号 STM32F765VGT6、3.3 V 供电、公共参考地、NRST 和 SWDIO/SWCLK。原理图中 VCAP1/VCAP2 未画出连接，上板前核实实物满足芯片供电与去耦要求。确认 PH0 确有 8 MHz 有源输入。
 2. 首次先以较低 SWD 速率连接并读取芯片 ID；保留现有固件、option bytes 和实际 Flash bank 模式记录。不要为 M0 改动 option bytes。
-3. 使用应用自带脚本构建 `-Mode Firmware`，检查 `artifacts/m0/firmware-memory.json` 和设备树。加载 `zephyr.hex` 到其声明地址；BIN 的装载地址必须是 `0x08000000`。ELF/HEX/BIN 均为无 MCUboot 的开发镜像；烧录会替换原应用。
+3. 检查保留的 `artifacts/m0/firmware-memory.json`、SHA清单和设备树，加载 `artifacts/m0/zephyr.hex` 到其声明地址；BIN 的装载地址必须是 `0x08000000`。若需重建 M0，把 `milestones/m0` 的源码复制到新的独立目录，排除 build/artifacts 后运行其脚本。ELF/HEX/BIN 均为无 MCUboot 的开发镜像；烧录会替换原应用。
 4. 板级 runner 提供 J-Link，设备名 `STM32F765VG`，SWD 1000 kHz。可从 J-Link 工具加载 HEX；其他 SWD 探针使用其对应工具加载同一 HEX，不改变板级引脚和时钟配置。
 5. 在复位前打开 J-Link RTT Viewer，接口选 SWD，设备 STM32F765VG，控制块地址自动搜索，查看通道 0。日志和 Shell 共用原生 RTT Shell 后端。不要连接 USART1 或 USB 作为控制台。
 6. 复位后应看到 `Bianliu 0.1.0-m0: M0 ready`。执行 `version`、`status`、`route stats`：六口 enabled=1、ready=0，业务计数为零。

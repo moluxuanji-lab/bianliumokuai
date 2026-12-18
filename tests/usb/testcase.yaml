@@ -1,0 +1,5 @@
+tests:
+  bianliu.usb.adapter:
+    platform_allow: mps2/an385
+    tags: usb router
+    harness: ztest

@@ -4,6 +4,7 @@
 #include <zephyr/logging/log.h>
 #include <comm/router.h>
 #include <comm/links.h>
+#include <comm/usb_link.h>
 
 LOG_MODULE_REGISTER(comm_main, LOG_LEVEL_INF);
 
@@ -51,7 +52,14 @@ int main(void)
 			LOG_ERR("CAN3 adapter unavailable (%d)", err);
 		}
 	}
-	LOG_INF("Bianliu %s: M1 ready; Ethernet and CAN3 adapters configured", COMM_APP_VERSION);
+	if (IS_ENABLED(CONFIG_COMM_M2) && !fault) {
+		int err = comm_usb_link_start();
+
+		if (err != 0) {
+			LOG_ERR("USB adapter unavailable (%d)", err);
+		}
+	}
+	LOG_INF("Bianliu %s: M2 adapters initialized; hardware validation pending", COMM_APP_VERSION);
 	LOG_INF("USB VBUS disabled; RS485 DE inactive; D6 indicates degraded mode");
 	while (true) {
 		if (led_ready) {

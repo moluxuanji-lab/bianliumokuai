@@ -5,6 +5,19 @@ source "Kconfig.zephyr"
 
 menu "Communication router"
 
+config COMM_M2
+	bool "USB business CDC adapter"
+	depends on COMM_M1 && USB_DEVICE_STACK_NEXT
+	default n
+
+config COMM_USB_VID
+	hex "Lab USB vendor ID placeholder (replace before deployment)"
+	default 0xffff
+
+config COMM_USB_PID
+	hex "Lab USB product ID placeholder"
+	default 0x0002
+
 config COMM_M1
 	bool "Ethernet to CAN3 bridge"
 	default n

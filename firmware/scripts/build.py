@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Build M1 outside the read-only Zephyr workspace, preserving all M0 outputs."""
+"""Build M2 outside the read-only Zephyr workspace, preserving M0 and M1 outputs."""
 import argparse
 import hashlib
 import json
@@ -18,8 +18,8 @@ ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / "firmware"
 TESTS = ROOT / "tests"
 DOCS = ROOT / "docs"
-BUILD = ROOT / "build" / "m1"
-ARTIFACTS = ROOT / "artifacts" / "m1"
+BUILD = ROOT / "build" / "m2"
+ARTIFACTS = ROOT / "artifacts" / "m2"
 
 
 def run(command, log_name, timeout=600, completion_marker=None):
@@ -111,7 +111,7 @@ def build_firmware(zephyr_base, sdk):
         raise RuntimeError("Cannot parse GNU size output")
     text, data, bss = map(int, numbers.groups())
     report = {
-        "board": "bianliu_comm_f765vg", "version": "0.2.0-m1",
+        "board": "bianliu_comm_f765vg", "version": "0.3.0-m2",
         "flash_binary_bytes": (image / "zephyr.bin").stat().st_size,
         "elf_text_bytes": text, "elf_data_bytes": data, "elf_bss_bytes": bss,
         "static_ram_bytes": data + bss,
@@ -164,6 +164,10 @@ def test_suite(zephyr_base, suite):
         raise RuntimeError("No individual passing tests were found")
     summary = {"platform": "mps2/an385", "emulator": "qemu", "result": "PASS",
                "passed": len(passed), "tests": passed, "physical_interfaces_tested": False}
+    if suite == "usb":
+        summary["backend"] = "test-only device backend; same production USB adapter/router code"
+        summary["usb_bus_emulated"] = False
+        summary["enumeration_tested"] = False
     shutil.copy2(output / "zephyr/.config", ARTIFACTS / f"{suite}.config")
     (ARTIFACTS / f"{suite}-summary.json").write_text(
         json.dumps(summary, indent=2) + "\n", encoding="utf-8")
@@ -171,7 +175,7 @@ def test_suite(zephyr_base, suite):
 
 
 def test_all(zephyr_base):
-    suites = {suite: test_suite(zephyr_base, suite) for suite in ("core", "integration")}
+    suites = {suite: test_suite(zephyr_base, suite) for suite in ("core", "integration", "usb")}
     summary = {"result": "PASS", "passed": sum(s["passed"] for s in suites.values()),
                "suites": suites, "physical_interfaces_tested": False}
     (ARTIFACTS / "test-summary.json").write_text(
@@ -179,6 +183,9 @@ def test_all(zephyr_base):
     run([sys.executable, APP / "scripts/host_tool.py", "selftest"], "host-tool-selftest.log")
     vectors = ARTIFACTS / "vectors"
     vectors.mkdir(exist_ok=True)
+    run([sys.executable, APP / "scripts/usb_tool.py", "selftest"], "usb-tool-selftest.log")
+    run([sys.executable, APP / "scripts/usb_tool.py", "vectors", "--output", vectors],
+        "usb-vectors.log")
     run([sys.executable, APP / "scripts/host_tool.py", "can-encode", "--id", "0x1234",
          "--flags", "1", "--hex", "00 7F 80 FF", "--token", "165",
          "--output", vectors / "can-4bytes.json"], "vector-4bytes.log")
@@ -188,7 +195,7 @@ def test_all(zephyr_base):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=("all", "firmware", "test", "integration"), default="all")
+    parser.add_argument("--mode", choices=("all", "firmware", "test", "integration", "usb"), default="all")
     parser.add_argument("--zephyr-base", type=Path, required=True)
     parser.add_argument("--sdk", type=Path, required=True)
     args = parser.parse_args()
@@ -212,6 +219,8 @@ def main():
         test_all(args.zephyr_base)
     if args.mode == "integration":
         test_suite(args.zephyr_base, "integration")
+    if args.mode == "usb":
+        test_suite(args.zephyr_base, "usb")
     if args.mode in ("all", "firmware"):
         build_firmware(args.zephyr_base, args.sdk)
     sources = []

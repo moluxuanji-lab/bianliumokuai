@@ -8,6 +8,7 @@
 #include <zephyr/net/phy.h>
 #include <comm/router.h>
 #include <comm/links.h>
+#include <comm/usb_link.h>
 
 LOG_MODULE_REGISTER(comm_shell, LOG_LEVEL_INF);
 
@@ -15,7 +16,7 @@ static int cmd_version(const struct shell *shell, size_t argc, char **argv)
 {
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
-	shell_print(shell, "bianliu_comm %s; protocol=1; phase=M1", COMM_APP_VERSION);
+	shell_print(shell, "bianliu_comm %s; protocol=1; phase=M2", COMM_APP_VERSION);
 	return 0;
 }
 
@@ -30,7 +31,7 @@ static int cmd_status(const struct shell *shell, size_t argc, char **argv)
 		shell_error(shell, "Router unavailable (%d)", err);
 		return err;
 	}
-	shell_print(shell, "phase=M1 uptime_ms=%lld physical_links=eth,can3 ingress=%u/%u",
+	shell_print(shell, "phase=M2 uptime_ms=%lld adapters=eth,can3,usb ingress=%u/%u",
 		    (long long)k_uptime_get(), snapshot.ingress_pending, COMM_QUEUE_DEPTH);
 	for (enum comm_port i = COMM_PORT_ETH; i < COMM_PORT_COUNT; i++) {
 		shell_print(shell, "%s enabled=%u ready=%u tx_queue=%u/%u", comm_port_name(i),
@@ -102,7 +103,7 @@ SHELL_STATIC_SUBCMD_SET_CREATE(route_commands,
 
 static int cmd_links(const struct shell *shell, size_t argc, char **argv)
 {
-	const enum comm_port ports[] = {COMM_PORT_ETH, COMM_PORT_CAN3};
+	const enum comm_port ports[] = {COMM_PORT_ETH, COMM_PORT_CAN3, COMM_PORT_USB};
 
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
@@ -162,6 +163,39 @@ SHELL_STATIC_SUBCMD_SET_CREATE(link_commands,
 	SHELL_SUBCMD_SET_END
 );
 SHELL_CMD_ARG_REGISTER(links, &link_commands, "M1 transport diagnostics", cmd_links, 1, 0);
-SHELL_CMD_ARG_REGISTER(status, NULL, "Show M1 status", cmd_status, 1, 0);
+SHELL_CMD_ARG_REGISTER(status, NULL, "Show M2 status", cmd_status, 1, 0);
 SHELL_CMD_ARG_REGISTER(version, NULL, "Show firmware and protocol version", cmd_version, 1, 0);
 SHELL_CMD_REGISTER(route, &route_commands, "Communication router", NULL);
+
+static int cmd_usb_status(const struct shell *shell, size_t argc, char **argv)
+{
+	struct comm_usb_status s;
+
+	ARG_UNUSED(argc); ARG_UNUSED(argv);
+	comm_usb_get_status(&s);
+	shell_print(shell, "USB power=%u configured=%u dtr=%u overcurrent=%u quarantined=%u",
+		    s.powered, s.configured, s.dtr, s.overcurrent, s.quarantined);
+	shell_print(shell, "Device/Host wiring pending verification; TX means driver acceptance");
+	return 0;
+}
+
+static int cmd_usb_power(const struct shell *shell, size_t argc, char **argv)
+{
+	ARG_UNUSED(argc);
+	if (strcmp(argv[1], "on") != 0 && strcmp(argv[1], "off") != 0) {
+		return -EINVAL;
+	}
+	int err = comm_usb_power_set(strcmp(argv[1], "on") == 0);
+
+	if (err != 0) {
+		shell_error(shell, "USB power refused (%d); inspect usb status; quarantine requires reset", err);
+	}
+	return err;
+}
+
+SHELL_STATIC_SUBCMD_SET_CREATE(usb_commands,
+	SHELL_CMD_ARG(status, NULL, "Show USB session and fault latch", cmd_usb_status, 1, 0),
+	SHELL_CMD_ARG(power, NULL, "<on|off>: enable only after electrical verification", cmd_usb_power, 2, 0),
+	SHELL_SUBCMD_SET_END
+);
+SHELL_CMD_REGISTER(usb, &usb_commands, "M2 USB diagnostics", NULL);

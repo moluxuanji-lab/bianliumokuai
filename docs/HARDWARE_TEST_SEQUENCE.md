@@ -1,6 +1,6 @@
 # 实板到货后的验证顺序
 
-当前均为 **待实板验证**。先用原 M0 镜像确认硬件基础，再加载 M1；每次烧录会替换现有开发应用。所有镜像从 0x08000000 启动，不修改 option bytes。
+当前均为 **待实板验证**。先用原 M0 镜像确认硬件基础，再加载 M1，独立验收后再加载 M2；每次烧录会替换现有开发应用。所有镜像从 0x08000000 启动，不修改 option bytes。正式目录为 Project/FireSystem/bianliumokuai/firmware，桌面旧副本不作为开发入口。
 
 | 编号 | 操作 | 通过条件 |
 | --- | --- | --- |
@@ -16,6 +16,15 @@
 | T09 | 注入缺片、重复、乱序、CRC错及超时，再发送合法消息 | 只丢弃受影响消息，计数增加，下一合法消息可恢复 |
 | T10 | route enable can3 off/on；断开/恢复以太网；移除 CAN ACK | 关闭清队列，无旧代次泄漏；无 ACK 超时后隔离/退避，RTT 可用 |
 | T11 | 30 min 双向混合载荷压力，保存 map、统计、PHY 与CAN错误记录 | 无 CRC 数据错误/复位/缓存一致性错误；记录实际栈水位 |
+| T12 | M1验收保存后，断开 USB，对照实物核定 MCU Device/DSP Host、D+/D−、PC6/PC7及VBUS电源 | 确认USB电平、Host职责和供电方向；未知或不匹配时停止USB上电，先修订硬件/SRS |
+| T13 | 加载 artifacts/m2/zephyr.hex，保持USB断开，读取RTT与测量电平 | version=0.3.0-m2，PC7低、PD8低，usb status power=0，USB ready=0；M1接口可用 |
+| T14 | 使用经核定的测试夹具/Host供电方案，执行 usb power on，再由Host完成枚举并置DTR | 单个业务CDC，描述符匹配实验FFFF/0002，USB ready=1；无console/SMP/DFU；不能把PC VBUS与板供电直接并接 |
+| T15 | 单会话内双向发送0/1/1024 B及61/64 B切分、合并写入 | USB→ETH载荷一致且CAN3不回送；ETH→USB与CAN3独立扇出；完整1035 B能通过 |
+| T16 | 注入CRC错、非法头、超长、半包超时；等待200 ms后发合法帧 | 错误不转发，计数增加，合法后续帧能恢复，RTT/其他口持续可用 |
+| T17 | 示波器记录受控PC6低有效故障与PC7变化，持续ETH/CAN3流量 | PC7立即拉低，USB隔离且fault锁定，其余口正常；记录实际延迟，禁止用真实短路替代受控故障注入 |
+| T18 | 分别测试DTR下降、挂起/断线、配置后reset、route enable usb off/on、usb power off | 清应用队列，USB锁定，不能重新开启；系统复位后再开新会话；无旧代次数据进入新会话 |
+| T19 | 停止Host读取造成发送背压或使用调试注入故障，持续ETH/CAN3流量 | USB驱动接收超时200 ms后隔离；tx_enqueued与驱动接收计数分离；不把驱动接收称为DSP确认 |
+| T20 | 单会话30 min混合载荷压力，并在会话结束后复位 | 保存USB抓包、载荷比对、统计、栈水位；无错误复位；真实性能及实时性有测量证据 |
 
 T00 原理图中的 VCAP1/VCAP2 未画出连接，必须核实实物；T04 的 PHY 地址1依据原理图 strap 推定，若实板不一致，应核对原理图与实物后修改应用 overlay，不能通过修改 Zephyr 驱动掩盖。
 
@@ -39,6 +48,6 @@ CAN JSON 的 `frames` 数组每项包含 `id`、`dlc`、`data`。把生成的帧
 
 ## 结果记录
 
-每步记录：日期、实板编号、固件 SHA-256、测试设备/版本、载荷与报文、预期、实际、通过/失败、RTT/抓包文件路径。建议把现场证据放入 `hardware-results/<板号>/<日期>/`，保留 M0/M1 的原始镜像与 SHA 清单。
+每步记录：日期、实板编号、固件 SHA-256、测试设备/版本、载荷与报文、预期、实际、通过/失败、RTT/抓包文件路径。建议把现场证据放入 `hardware-results/<板号>/<日期>/`，保留 M0/M1/M2 的原始镜像与 SHA 清单。逐项填写 HARDWARE_RESULTS_TEMPLATE.md。
 
-如果需要重建 M0，先将 `milestones/m0` 复制到新的独立目录再运行其中的构建脚本，避免覆盖归档证据。M1 构建脚本只写 `build/m1`、`artifacts/m1`。
+如果需要重建 M0/M1，把对应 milestones 中的源码复制到新的独立目录，排除 build/artifacts，再运行其中构建脚本，避免覆盖归档证据。M2 当前脚本只写 build/m2、artifacts/m2。M2详细限制和PC命令见 M2_USB.md。
