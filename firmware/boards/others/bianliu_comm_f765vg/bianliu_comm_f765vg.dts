@@ -1,0 +1,73 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/dts-v1/;
+
+#include <st/f7/stm32f765Xg.dtsi>
+#include <st/f7/stm32f765v(g-i)tx-pinctrl.dtsi>
+
+/ {
+	model = "Bianliu STM32F765VG Communication Board";
+	compatible = "st,stm32f765vg";
+
+	chosen {
+		zephyr,sram = &sram0;
+		zephyr,dtcm = &dtcm;
+		zephyr,flash = &flash0;
+	};
+
+	aliases {
+		led0 = &status_led;
+	};
+
+	leds {
+		compatible = "gpio-leds";
+		status_led: status-led {
+			gpios = <&gpioe 10 GPIO_ACTIVE_HIGH>;
+			label = "D6 status";
+		};
+	};
+
+	zephyr,user {
+		usb-power-gpios = <&gpioc 7 GPIO_ACTIVE_HIGH>;
+		usb-oc-gpios = <&gpioc 6 GPIO_ACTIVE_LOW>;
+		rs485-de-gpios = <&gpiod 8 GPIO_ACTIVE_HIGH>;
+	};
+};
+
+&clk_hse {
+	hse-bypass;
+	clock-frequency = <DT_FREQ_M(8)>;
+	status = "okay";
+};
+
+&pll {
+	div-m = <4>;
+	mul-n = <216>;
+	div-p = <2>;
+	div-q = <9>;
+	clocks = <&clk_hse>;
+	status = "okay";
+};
+
+&rcc {
+	clocks = <&pll>;
+	clock-frequency = <DT_FREQ_M(216)>;
+	ahb-prescaler = <1>;
+	apb1-prescaler = <4>;
+	apb2-prescaler = <2>;
+};
+
+&gpioc {
+	usb_vbus_off {
+		gpio-hog;
+		gpios = <7 GPIO_ACTIVE_HIGH>;
+		output-low;
+	};
+};
+
+&gpiod {
+	rs485_receive {
+		gpio-hog;
+		gpios = <8 GPIO_ACTIVE_HIGH>;
+		output-low;
+	};
+};

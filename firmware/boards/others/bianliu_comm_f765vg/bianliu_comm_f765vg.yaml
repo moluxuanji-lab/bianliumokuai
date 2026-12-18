@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+identifier: bianliu_comm_f765vg
+name: Bianliu STM32F765VG Communication Board
+type: mcu
+arch: arm
+toolchain:
+  - zephyr
+ram: 384
+flash: 1024
+supported:
+  - gpio
+vendor: others

@@ -1,0 +1,45 @@
+QFrame[fqw="ToolTip"] {
+    border-radius: 4px;
+    background: transparent;
+}
+
+QFrame[fqw="ToolTip"] QFrame#container {
+    border: 1px solid rgb(28, 28, 28);
+    border-radius: 4px;
+    background: rgb(43, 43, 43);
+}
+
+QFrame[fqw="ToolTip"] QFrame#container[transparent="true"] {
+    border: 1px solid rgba(0, 0, 0, 50);
+    background: transparent;
+}
+
+QFrame[fqw="ToolTip"] QLabel#contentLabel {
+    border: none;
+    background: transparent;
+    color: white;
+    font: 12px --FontFamilies;
+}
+
+QFrame[fqw="AcrylicToolTip"] {
+    border-radius: 4px;
+    background: transparent;
+}
+
+QFrame[fqw="AcrylicToolTip"] QFrame#container {
+    border: 1px solid rgb(28, 28, 28);
+    border-radius: 4px;
+    background: rgb(43, 43, 43);
+}
+
+QFrame[fqw="AcrylicToolTip"] QFrame#container[transparent="true"] {
+    border: 1px solid rgba(0, 0, 0, 50);
+    background: transparent;
+}
+
+QFrame[fqw="AcrylicToolTip"] QLabel#contentLabel {
+    border: none;
+    background: transparent;
+    color: white;
+    font: 12px --FontFamilies;
+}

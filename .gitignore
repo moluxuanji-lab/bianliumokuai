@@ -1,0 +1,9 @@
+# 构建缓存与产物
+/build/
+/artifacts/
+__pycache__/
+*.pyc
+
+# 桌面端构建产物
+/desktop/build*/
+*.user

@@ -1,0 +1,1439 @@
+#include "studio/designer_page.h"
+#include "core/value_text.h"
+#include "core/frame_templates.h"
+#include "core/project_diagnostics.h"
+#include "core/project_logic.h"
+#include "core/s7.h"
+#include "designer/canvas_item.h"
+#include "designer/design_scene.h"
+#include "designer/property_editor.h"
+#include "designer/project_frame_templates.h"
+#include "designer/widget_outline.h"
+#include "designer/widget_palette.h"
+#include "runtime/hmi_widget.h"
+#include "runtime/ui_helpers.h"
+#include "studio/ai_assistant_panel.h"
+#include "studio/project_data_page.h"
+
+#include <FluentQtWidgets/Dialogs/Dialog.h>
+#include <FluentQtWidgets/FluentIcon.h>
+#include <FluentQtWidgets/Navigation/SegmentedWidget.h>
+#include <FluentQtWidgets/Widgets/Button.h>
+#include <FluentQtWidgets/Widgets/CommandBar.h>
+#include <FluentQtWidgets/Widgets/Menu.h>
+#include <FluentQtWidgets/Widgets/SmoothScrollDelegate.h>
+
+#include <QtCore/QDir>
+#include <QtCore/QFileInfo>
+#include <QtCore/QJsonArray>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QMetaMethod>
+#include <QtCore/QMimeData>
+#include <QtCore/QSet>
+#include <QtCore/QSettings>
+#include <QtCore/QSignalBlocker>
+#include <QtCore/QTimer>
+#include <QtCore/QUuid>
+#include <QtGui/QAction>
+#include <QtGui/QClipboard>
+#include <QtGui/QCursor>
+#include <QtGui/QGuiApplication>
+#include <QtGui/QIconEngine>
+#include <QtGui/QKeyEvent>
+#include <QtGui/QPainter>
+#include <QtGui/QContextMenuEvent>
+#include <QtGui/QMouseEvent>
+#include <QtGui/QWheelEvent>
+#include <QtWidgets/QAbstractSpinBox>
+#include <QtWidgets/QApplication>
+#include <QtWidgets/QDialog>
+#include <QtWidgets/QFileDialog>
+#include <QtWidgets/QGraphicsView>
+#include <QtWidgets/QLineEdit>
+#include <QtWidgets/QScrollBar>
+#include <QtWidgets/QSplitter>
+#include <QtWidgets/QStackedWidget>
+#include <QtWidgets/QVBoxLayout>
+
+#include <algorithm>
+#include <functional>
+#include <optional>
+
+namespace fhmi {
+
+namespace {
+
+using FluentQt::FluentIcon;
+
+// Ctrl/⌘ + wheel zooms; plain wheel and trackpad gestures scroll; the middle button drags the canvas.
+class DesignView : public QGraphicsView
+{
+  public:
+    using QGraphicsView::QGraphicsView;
+    std::function<void(const QPoint &, const QPointF &)> onContextMenu;
+
+  protected:
+    // A middle press is taken here, before the scene sees it, so it never selects, moves, rubber-bands or reaches a
+    // widget, whatever is under the pointer. The content follows the mouse 1:1 in screen pixels through the scroll
+    // bars (the same ones the wheel moves); a canvas that fits has nothing to scroll and stays put.
+    void mousePressEvent(QMouseEvent *event) override
+    {
+        if (event->button() == Qt::MiddleButton) {
+            // Not in the middle of a left drag: that drag would never see its release.
+            if (!m_panning && event->buttons() == Qt::MiddleButton) {
+                m_panning = true;
+                m_panLast = event->position().toPoint();
+                m_hadCursor = viewport()->testAttribute(Qt::WA_SetCursor);
+                m_savedCursor = viewport()->cursor();
+                viewport()->setCursor(Qt::ClosedHandCursor);
+            }
+            event->accept();
+            return;
+        }
+        if (m_panning) { // another button while panning: ignore it
+            event->accept();
+            return;
+        }
+        QGraphicsView::mousePressEvent(event);
+    }
+
+    void mouseMoveEvent(QMouseEvent *event) override
+    {
+        if (m_panning) {
+            if (!(event->buttons() & Qt::MiddleButton)) { // the release was lost
+                endPan();
+                return;
+            }
+            const QPoint pos = event->position().toPoint();
+            const QPoint delta = pos - m_panLast;
+            m_panLast = pos;
+            horizontalScrollBar()->setValue(horizontalScrollBar()->value() - delta.x());
+            verticalScrollBar()->setValue(verticalScrollBar()->value() - delta.y());
+            event->accept();
+            return;
+        }
+        QGraphicsView::mouseMoveEvent(event);
+    }
+
+    void mouseReleaseEvent(QMouseEvent *event) override
+    {
+        if (m_panning) {
+            if (event->button() == Qt::MiddleButton) {
+                endPan();
+            }
+            event->accept();
+            return;
+        }
+        QGraphicsView::mouseReleaseEvent(event);
+    }
+
+    void mouseDoubleClickEvent(QMouseEvent *event) override
+    {
+        if (event->button() == Qt::MiddleButton || m_panning) {
+            event->accept();
+            return;
+        }
+        QGraphicsView::mouseDoubleClickEvent(event);
+    }
+
+    void contextMenuEvent(QContextMenuEvent *event) override
+    {
+        if (m_panning) {
+            event->accept();
+            return;
+        }
+        if (onContextMenu) {
+            onContextMenu(event->globalPos(), mapToScene(event->pos()));
+            event->accept();
+            return;
+        }
+        QGraphicsView::contextMenuEvent(event);
+    }
+
+    void wheelEvent(QWheelEvent *event) override
+    {
+        if (event->modifiers() & Qt::ControlModifier) {
+            const qreal factor = event->angleDelta().y() > 0 ? 1.1 : 1 / 1.1;
+            const qreal next = transform().m11() * factor;
+            if (next > 0.2 && next < 4) {
+                scale(factor, factor);
+            }
+            event->accept();
+            return;
+        }
+        QGraphicsView::wheelEvent(event);
+    }
+
+  private:
+    void endPan()
+    {
+        m_panning = false;
+        if (m_hadCursor) {
+            viewport()->setCursor(m_savedCursor);
+        } else {
+            viewport()->unsetCursor();
+        }
+    }
+
+    bool m_panning = false;
+    bool m_hadCursor = false;
+    QPoint m_panLast;
+    QCursor m_savedCursor;
+};
+
+// 重做 is 撤销's arrow turned left to right, as Fluent has no redo icon. It paints through the Fluent icon, so it
+// follows the theme as that does.
+class MirroredIconEngine : public QIconEngine
+{
+  public:
+    explicit MirroredIconEngine(const QIcon &icon) : m_icon(icon) {}
+
+    void paint(QPainter *painter, const QRect &rect, QIcon::Mode mode, QIcon::State state) override
+    {
+        painter->save();
+        painter->translate(rect.left() + rect.right() + 1, 0);
+        painter->scale(-1, 1);
+        m_icon.paint(painter, rect, Qt::AlignCenter, mode, state);
+        painter->restore();
+    }
+
+    QPixmap pixmap(const QSize &size, QIcon::Mode mode, QIcon::State state) override
+    {
+        return QPixmap::fromImage(m_icon.pixmap(size, mode, state).toImage().flipped(Qt::Horizontal));
+    }
+
+    QIconEngine *clone() const override { return new MirroredIconEngine(m_icon); }
+
+  private:
+    QIcon m_icon;
+};
+
+// A new project: its app name is in the interface language (a file without one opens as 上位机).
+Project blankProject()
+{
+    Project project;
+    project.appName = DesignerPage::tr("上位机");
+    return project;
+}
+
+QString projectFilter() { return QCoreApplication::translate("fhmi", "FluentHMI / PyQt UI Designer 工程 (*.uidp)"); }
+
+constexpr int kHistoryLimit = 100;
+constexpr int kMaxRecentProjects = 10;
+const QString LastProjectDirKey = QStringLiteral("studio/lastProjectDir");
+const QString RecentProjectsKey = QStringLiteral("studio/recentProjects");
+
+QStringList loadRecentProjects()
+{
+    const QStringList stored = QSettings().value(RecentProjectsKey).toStringList();
+    QStringList valid;
+    for (const QString &path : stored) {
+        const QString clean = QDir::cleanPath(path);
+        if (!clean.isEmpty() && QFileInfo(clean).isFile() && !valid.contains(clean)) {
+            valid.append(clean);
+        }
+    }
+    if (valid != stored) {
+        QSettings().setValue(RecentProjectsKey, valid);
+    }
+    return valid;
+}
+
+void rememberProjectPath(const QString &path)
+{
+    const QFileInfo info(path);
+    const QString abs = QDir::cleanPath(info.absoluteFilePath());
+    if (abs.isEmpty()) {
+        return;
+    }
+    QSettings settings;
+    settings.setValue(LastProjectDirKey, info.absolutePath());
+    QStringList recent = loadRecentProjects();
+    recent.removeAll(abs);
+    recent.prepend(abs);
+    while (recent.size() > kMaxRecentProjects) {
+        recent.removeLast();
+    }
+    settings.setValue(RecentProjectsKey, recent);
+}
+
+// Copied widgets retain their source version. Plain snippets without a version are written for this editor.
+std::optional<QJsonObject> clipboardDocument(const QByteArray &content, bool plainText)
+{
+    const QJsonDocument document = QJsonDocument::fromJson(content);
+    const QJsonObject object = document.object();
+    QJsonArray widgets;
+    if (document.isObject() && object.value(QStringLiteral("widgets")).isArray()) {
+        widgets = object.value(QStringLiteral("widgets")).toArray();
+    } else if (plainText && document.isArray()) {
+        widgets = document.array();
+    } else if (plainText && document.isObject() && object.contains(QStringLiteral("type"))) {
+        widgets = {object};
+    } else {
+        return std::nullopt;
+    }
+    QJsonObject selection{{QStringLiteral("widgets"), widgets}};
+    selection.insert(QStringLiteral("version"), object.contains(QStringLiteral("version"))
+                                                    ? object.value(QStringLiteral("version"))
+                                                    : QJsonValue(Project::formatVersion(widgets, {}, {}, object.value(QStringLiteral("enumTables")).toObject())));
+    if (object.contains(QStringLiteral("frameTemplates")))
+        selection.insert(QStringLiteral("frameTemplates"), object.value(QStringLiteral("frameTemplates")));
+    if (object.contains(QStringLiteral("enumTables")))
+        selection.insert(QStringLiteral("enumTables"), object.value(QStringLiteral("enumTables")));
+    if (object.contains(QStringLiteral("assetBaseDir")))
+        selection.insert(QStringLiteral("assetBaseDir"), object.value(QStringLiteral("assetBaseDir")));
+    return selection;
+}
+
+QJsonObject referencedEnums(const QJsonObject &tables, const QJsonArray &widgets)
+{
+    QJsonObject used;
+    visitWidgets(widgets, [&](const QJsonObject &widget) {
+        const auto name = widget.value(QStringLiteral("properties")).toObject().value(QStringLiteral("enumTable")).toString();
+        if (tables.contains(name))
+            used.insert(name, tables.value(name));
+        return true;
+    });
+    return used;
+}
+
+// Bring each referenced table with the pasted widgets. A conflicting name in the destination keeps its meaning.
+QJsonArray importEnumReferences(QJsonArray widgets, const QJsonObject &source, QJsonObject &destination)
+{
+    for (qsizetype i = 0; i < widgets.size(); ++i) {
+        auto widget = widgets.at(i).toObject();
+        auto props = widget.value(QStringLiteral("properties")).toObject();
+        const auto original = props.value(QStringLiteral("enumTable")).toString();
+        if (source.contains(original)) {
+            const auto name = importEnumTable(original, source, destination);
+            if (name != original) {
+                props.insert(QStringLiteral("enumTable"), name);
+                widget.insert(QStringLiteral("properties"), props);
+            }
+        }
+        if (widget.contains(QStringLiteral("children")))
+            widget.insert(QStringLiteral("children"), importEnumReferences(widget.value(QStringLiteral("children")).toArray(), source, destination));
+        widgets[i] = widget;
+    }
+    return widgets;
+}
+
+QJsonObject referencedFrameTemplates(const QJsonObject &library, const QJsonArray &widgets)
+{
+    QJsonObject templates;
+    visitWidgets(widgets, [&](const QJsonObject &widget) {
+        const auto props = widget.value(QStringLiteral("properties")).toObject();
+        auto ids = FrameTemplates::receiveIds(props);
+        ids.append(FrameTemplates::sendIds(props));
+        for (const auto &id : ids) {
+            if (library.contains(id))
+                templates.insert(id, library.value(id));
+        }
+        return true;
+    });
+    return templates;
+}
+
+QJsonArray copyTemplateReferences(const Project &project, QJsonArray widgets)
+{
+    for (qsizetype i = 0; i < widgets.size(); ++i) {
+        auto widget = widgets.at(i).toObject();
+        if (supportsRouteTransport(widget.value(QStringLiteral("type")).toString(), RouteTransport::Bytes)) {
+            auto props = widget.value(QStringLiteral("properties")).toObject();
+            // A copied card keeps the template it used, including one inherited from the source project.
+            if (FrameTemplates::receiveIds(props).isEmpty()) {
+                const auto id = project.linkReceiveTemplateId(props);
+                if (!id.isEmpty()) {
+                    props.insert(FrameTemplates::ReceiveId, id);
+                    widget.insert(QStringLiteral("properties"), props);
+                }
+            }
+        }
+        if (widget.contains(QStringLiteral("children")))
+            widget.insert(QStringLiteral("children"),
+                          copyTemplateReferences(project, widget.value(QStringLiteral("children")).toArray()));
+        widgets[i] = widget;
+    }
+    return widgets;
+}
+
+QString rebasedPath(const QString &path, const QDir &from, const QDir &to)
+{
+    return path.isEmpty() || !QDir::isRelativePath(path) ? path : to.relativeFilePath(from.absoluteFilePath(path));
+}
+
+QJsonObject rebasedAssetProperties(const QString &type, QJsonObject props, const QDir &from, const QDir &to)
+{
+    const auto rebase = [&](QJsonObject &object, const QString &key) {
+        const auto path = object.value(key).toString();
+        if (!path.isEmpty() && QDir::isRelativePath(path))
+            object.insert(key, rebasedPath(path, from, to));
+    };
+    if (type == u"ImageDisplay")
+        rebase(props, QStringLiteral("imagePath"));
+    const bool can = type == u"CanConfigCard";
+    if (!can && !supportsRouteTransport(type, RouteTransport::Modbus))
+        return props;
+    const auto file = can ? QStringLiteral("dbcFile") : QStringLiteral("modbusMapFile");
+    rebase(props, file);
+    if (can || type == u"TcpConfigCard") {
+        const auto key = can ? QStringLiteral("canChannels") : QStringLiteral("tcpTargets");
+        auto rows = props.value(key).toArray();
+        for (qsizetype i = 0; i < rows.size(); ++i) {
+            auto row = rows.at(i).toObject();
+            rebase(row, file);
+            rows[i] = row;
+        }
+        if (!rows.isEmpty())
+            props.insert(key, rows);
+    }
+    return props;
+}
+
+QJsonArray rebasedAssets(QJsonArray widgets, const QDir &from, const QDir &to)
+{
+    for (qsizetype i = 0; i < widgets.size(); ++i) {
+        auto widget = widgets.at(i).toObject();
+        const auto props = widget.value(QStringLiteral("properties")).toObject();
+        const auto updated = rebasedAssetProperties(widget.value("type").toString(), props, from, to);
+        if (updated != props)
+            widget.insert(QStringLiteral("properties"), updated);
+        if (widget.contains(QStringLiteral("children"))) {
+            widget.insert(QStringLiteral("children"),
+                          rebasedAssets(widget.value(QStringLiteral("children")).toArray(), from, to));
+        }
+        widgets[i] = widget;
+    }
+    return widgets;
+}
+
+} // namespace
+
+DesignerPage::DesignerPage(QWidget *parent) : QWidget(parent)
+{
+    setObjectName(QStringLiteral("designerPage"));
+    m_recoveryDebounce.setSingleShot(true);
+    m_recoveryMaxWait.setSingleShot(true);
+    connect(&m_recoveryDebounce, &QTimer::timeout, this, &DesignerPage::flushRecoverySnapshot);
+    connect(&m_recoveryMaxWait, &QTimer::timeout, this, &DesignerPage::flushRecoverySnapshot);
+    buildUi();
+    load(blankProject());
+}
+
+DesignerPage::~DesignerPage()
+{
+    qApp->removeEventFilter(this);
+    // QWidget clears child focus after the edit history members have been destroyed.
+    disconnect(qApp, nullptr, this, nullptr);
+    if (m_standaloneData) {
+        m_standaloneData->shutdown();
+        delete m_standaloneData.data();
+    }
+}
+
+void DesignerPage::buildUi()
+{
+    m_scene = new DesignScene(this);
+    m_palette = new WidgetPalette(this);
+    m_outline = new WidgetOutline(this);
+    m_outline->setScene(m_scene);
+    m_properties = new PropertyEditor(this);
+    m_properties->setScene(m_scene);
+    m_properties->setRouteEdits({[this] { return snapshot(); },
+        [this](const ProjectEdits::Mutation &edit, const QString &key) { applyProjectEdit(edit, key); }});
+    m_aiAssistant = new AiAssistantPanel(this);
+    m_aiAssistant->setProjectProvider([this]() { return snapshot(); });
+
+    auto *rightPanel = new QWidget(this);
+    rightPanel->setObjectName(QStringLiteral("designerRightPanel"));
+    auto *rightLayout = new QVBoxLayout(rightPanel);
+    rightLayout->setContentsMargins(0, 6, 0, 0);
+    rightLayout->setSpacing(4);
+    auto *rightTabs = new FluentQt::SegmentedWidget(rightPanel);
+    rightTabs->setObjectName(QStringLiteral("rightPanelTabs"));
+    rightTabs->addItem(QStringLiteral("properties"), tr("属性"));
+    rightTabs->addItem(QStringLiteral("ai"), tr("AI 助手"));
+    rightTabs->setCurrentItem(QStringLiteral("properties"));
+    auto *rightStack = new QStackedWidget(rightPanel);
+    rightStack->addWidget(m_properties);
+    rightStack->addWidget(m_aiAssistant);
+    connect(rightTabs, &FluentQt::SegmentedWidget::currentItemChanged, rightStack, [rightStack](const QString &key) {
+        rightStack->setCurrentIndex(key == QLatin1String("ai") ? 1 : 0);
+    });
+    auto *rightTabsRow = new QHBoxLayout;
+    rightTabsRow->setContentsMargins(4, 0, 8, 0);
+    rightTabsRow->addWidget(rightTabs);
+    rightLayout->addLayout(rightTabsRow);
+    rightLayout->addWidget(rightStack, 1);
+
+    auto *leftPanel = new QWidget(this);
+    leftPanel->setObjectName(QStringLiteral("designerLeftPanel"));
+    auto *leftLayout = new QVBoxLayout(leftPanel);
+    leftLayout->setContentsMargins(0, 6, 0, 0);
+    leftLayout->setSpacing(4);
+    auto *leftTabs = new FluentQt::SegmentedWidget(leftPanel);
+    leftTabs->setObjectName(QStringLiteral("leftPanelTabs"));
+    leftTabs->addItem(QStringLiteral("palette"), tr("控件库"));
+    leftTabs->addItem(QStringLiteral("outline"), tr("层级"));
+    leftTabs->setCurrentItem(QStringLiteral("palette"));
+    auto *leftStack = new QStackedWidget(leftPanel);
+    leftStack->addWidget(m_palette);
+    leftStack->addWidget(m_outline);
+    connect(leftTabs, &FluentQt::SegmentedWidget::currentItemChanged, leftStack, [leftStack](const QString &key) {
+        leftStack->setCurrentIndex(key == QLatin1String("outline") ? 1 : 0);
+    });
+    auto *tabsRow = new QHBoxLayout;
+    tabsRow->setContentsMargins(8, 0, 4, 0);
+    tabsRow->addWidget(leftTabs);
+    leftLayout->addLayout(tabsRow);
+    leftLayout->addWidget(leftStack, 1);
+
+    auto *designView = new DesignView(m_scene, this);
+    m_view = designView;
+    m_view->setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing);
+    m_view->setDragMode(QGraphicsView::RubberBandDrag);
+    m_view->setAlignment(Qt::AlignCenter);
+    m_view->setFrameShape(QFrame::NoFrame);
+    m_view->setAcceptDrops(true);
+    m_view->setViewportUpdateMode(QGraphicsView::SmartViewportUpdate);
+    // Fluent overlay scroll bars instead of the platform ones; Ctrl+wheel still zooms.
+    new FluentQt::SmoothScrollDelegate(m_view);
+    designView->onContextMenu = [this](const QPoint &globalPos, const QPointF &scenePos) {
+        CanvasItem *hit = nullptr;
+        for (QGraphicsItem *item : m_scene->items(scenePos)) {
+            if (item->type() == CanvasItem::Type && item->isVisible()) {
+                hit = static_cast<CanvasItem *>(item);
+                break;
+            }
+        }
+        if (hit && !hit->isSelected()) {
+            m_scene->clearSelection();
+            hit->setSelected(true);
+        }
+        showItemContextMenu(hit, globalPos);
+    };
+
+    // The same buttons in the same order as PyQt UI Designer's; icons only, the tooltip names each and its keys.
+    auto *bar = new FluentQt::CommandBar(this);
+    bar->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    bar->setButtonTight(true);
+    const auto action = [this, bar](FluentIcon icon, const QString &text, const QKeySequence &shortcut,
+                                    const std::function<void()> &slot) {
+        QAction *a = bar->addAction(icon, text);
+        a->setToolTip(shortcut.isEmpty() ? text
+                                         : QStringLiteral("%1 (%2)").arg(text, shortcut.toString(QKeySequence::NativeText)));
+        if (!shortcut.isEmpty()) {
+            a->setShortcut(shortcut);
+            a->setShortcutContext(Qt::WindowShortcut);
+            addAction(a);
+        }
+        connect(a, &QAction::triggered, this, slot);
+        return a;
+    };
+    // The side panels' switches sit at the two ends of the bar; the canvas takes a hidden panel's room.
+    const auto panelSwitch = [this, bar](QWidget *panel, const QString &title, const QString &icon) {
+        QAction *a = bar->addAction(widgetIcon(icon + QStringLiteral("_on")), tr("隐藏%1").arg(title));
+        a->setToolTip(a->text());
+        connect(a, &QAction::triggered, this, [a, panel, title, icon]() {
+            const bool shown = panel->isHidden();
+            panel->setVisible(shown);
+            a->setIcon(widgetIcon(shown ? icon + QStringLiteral("_on") : icon));
+            a->setText((shown ? DesignerPage::tr("隐藏%1") : DesignerPage::tr("显示%1")).arg(title));
+            a->setToolTip(a->text());
+        });
+    };
+    panelSwitch(leftPanel, tr("控件库"), QStringLiteral("panel_left"));
+    bar->addSeparator();
+    action(FluentIcon::Add, tr("新建"), QKeySequence::New, [this]() { newProject(); });
+    action(FluentIcon::Folder, tr("打开"), QKeySequence::Open, [this]() { openProject(); });
+    m_saveAction = action(FluentIcon::Save, tr("保存"), QKeySequence::Save, [this]() { save(); });
+    action(FluentIcon::SaveAs, tr("另存为"), QKeySequence::SaveAs, [this]() { saveAs(); });
+    auto *logic = new FluentQt::TransparentPushButton(tr("数据与报警"), bar);
+    logic->setObjectName(QStringLiteral("projectLogicButton"));
+    connect(logic, &QPushButton::clicked, m_properties, &PropertyEditor::editProjectLogic);
+    bar->addWidget(logic);
+    bar->addSeparator();
+    // Copy and paste retain their normal text-field behavior.
+    m_undoAction = action(FluentIcon::Cancel, tr("撤销"), QKeySequence::Undo, [this]() { undo(); });
+    m_redoAction = action(FluentIcon::Cancel, tr("重做"), QKeySequence::Redo, [this]() { redo(); });
+    m_redoAction->setIcon(QIcon(new MirroredIconEngine(m_redoAction->icon())));
+    auto redoKeys = QKeySequence::keyBindings(QKeySequence::Redo);
+    for (const auto &key : {QKeySequence(Qt::CTRL | Qt::Key_Y), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Z)})
+        if (!redoKeys.contains(key)) redoKeys.append(key);
+    m_redoAction->setShortcuts(redoKeys);
+    m_saveAction->setObjectName("projectSave");
+    m_redoAction->setObjectName("projectRedo");
+    m_undoAction->setObjectName("projectUndo");
+    qApp->installEventFilter(this);
+    connect(qApp, &QApplication::focusChanged, this, [this](QWidget *old, QWidget *) {
+        if (old && (qobject_cast<QLineEdit *>(old) || qobject_cast<QAbstractSpinBox *>(old)))
+            endEditSequence();
+    });
+    connect(this, &DesignerPage::projectChanged, this, &DesignerPage::projectRevised);
+    connect(m_properties, &PropertyEditor::workspaceRequested, this, [this](const QString &tab, const QString &key) {
+        if (isSignalConnected(QMetaMethod::fromSignal(&DesignerPage::workspaceRequested))) {
+            emit workspaceRequested(tab, key);
+            return;
+        }
+        if (!m_standaloneData) {
+            m_standaloneData = new ProjectDataPage(this, this);
+            m_standaloneData->setWindowFlag(Qt::Window);
+            m_standaloneData->setWindowTitle(tr("工程数据"));
+            m_standaloneData->resize(1100, 700);
+            connect(m_standaloneData, &ProjectDataPage::showDataRequested, m_standaloneData, [this] {
+                m_standaloneData->show();
+                m_standaloneData->raise();
+                requestWindowActivation(m_standaloneData);
+            });
+            connect(m_standaloneData, &ProjectDataPage::showDesignRequested, m_standaloneData, &QWidget::hide);
+        }
+        m_standaloneData->open(tab, key);
+    });
+    bar->addSeparator();
+    m_copyAction = action(FluentIcon::Copy, tr("复制"), QKeySequence::Copy, [this]() { copy(); });
+    action(FluentIcon::Paste, tr("粘贴"), QKeySequence::Paste, [this]() { paste(); });
+    action(FluentIcon::Delete, tr("删除"), QKeySequence(), [this]() { m_scene->deleteSelected(); });
+    bar->addSeparator();
+    const auto aligner = [this](Alignment alignment) { return [this, alignment]() { m_scene->align(alignment); }; };
+    auto *menu = new FluentQt::RoundMenu(this);
+    const QList<QPair<QString, Alignment>> alignments = {
+        {tr("左对齐"), Alignment::Left},
+        {tr("右对齐"), Alignment::Right},
+        {tr("顶对齐"), Alignment::Top},
+        {tr("底对齐"), Alignment::Bottom},
+        {tr("水平居中"), Alignment::HorizontalCenter},
+        {tr("垂直居中"), Alignment::VerticalCenter},
+        {tr("横向等距分布"), Alignment::DistributeHorizontally},
+        {tr("纵向等距分布"), Alignment::DistributeVertically},
+    };
+    for (const auto &entry : alignments) {
+        connect(menu->addAction(entry.first), &QAction::triggered, this, aligner(entry.second));
+    }
+    action(FluentIcon::Alignment, tr("对齐"), QKeySequence(), [menu]() { menu->exec(QCursor::pos(), true); });
+    bar->addSeparator();
+    QAction *grid = action(FluentIcon::Tiles, tr("网格"), QKeySequence(), []() {});
+    grid->setCheckable(true);
+    grid->setChecked(true);
+    connect(grid, &QAction::toggled, m_scene, &DesignScene::setGridVisible);
+    action(FluentIcon::ZoomIn, tr("放大"), QKeySequence::ZoomIn, [this]() { zoomBy(1.15); });
+    action(FluentIcon::ZoomOut, tr("缩小"), QKeySequence::ZoomOut, [this]() { zoomBy(1 / 1.15); });
+    action(FluentIcon::FitPage, tr("适应窗口"), QKeySequence(Qt::CTRL | Qt::Key_0), [this]() { fitCanvas(); });
+    action(FluentIcon::Zoom, tr("实际大小"), QKeySequence(), [this]() { m_view->resetTransform(); });
+    bar->addSeparator();
+    panelSwitch(rightPanel, tr("属性"), QStringLiteral("panel_right"));
+
+    auto *center = new QWidget(this);
+    auto *centerLayout = new QVBoxLayout(center);
+    centerLayout->setContentsMargins(0, 4, 0, 0);
+    centerLayout->setSpacing(4);
+    centerLayout->addWidget(bar);
+    centerLayout->addWidget(m_view, 1);
+
+    auto *splitter = new QSplitter(Qt::Horizontal, this);
+    splitter->addWidget(leftPanel);
+    splitter->addWidget(center);
+    splitter->addWidget(rightPanel);
+    splitter->setStretchFactor(1, 1);
+    splitter->setSizes({216, 754, 330});
+    splitter->setChildrenCollapsible(false);
+    leftPanel->setMinimumWidth(180);
+    rightPanel->setMinimumWidth(280);
+
+    auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(8, 0, 8, 8);
+    layout->addWidget(splitter);
+
+    connect(m_palette, &WidgetPalette::widgetActivated, this, [this](const QString &type) {
+        const QPointF center = m_view->mapToScene(m_view->viewport()->rect().center());
+        const QPointF page(std::clamp<qreal>(center.x(), 0, m_project.canvasWidth - 40),
+                           std::clamp<qreal>(center.y(), 0, m_project.canvasHeight - 40));
+        m_scene->createItem(type, page);
+    });
+    connect(m_scene, &QGraphicsScene::selectionChanged, this, [this]() {
+        const QList<CanvasItem *> selected = m_scene->selectedCanvasItems();
+        m_properties->showItem(selected.size() == 1 ? selected.first() : nullptr);
+        m_aiAssistant->setSelectedItems(selected);
+        m_outline->syncSelection();
+        updateEditActions();
+    });
+    connect(m_aiAssistant, &AiAssistantPanel::applyProjectRequested, this, &DesignerPage::applyAiProject);
+    connect(m_aiAssistant, &AiAssistantPanel::notify, this, &DesignerPage::notify);
+    connect(m_outline, &WidgetOutline::itemContextMenuRequested, this, &DesignerPage::showItemContextMenu);
+    connect(m_scene, &DesignScene::itemPropertiesChanged, this, [this](CanvasItem *item) {
+        if (m_properties->currentItem() == item) {
+            m_properties->refreshGeometry();
+        }
+    });
+    connect(m_scene, &DesignScene::editorPageChanged, this, [this](CanvasItem *item) {
+        m_history[m_historyIndex].editorPages.insert(item->widgetId(), item->editorPage());
+    });
+    connect(m_scene, &DesignScene::connectionRenamed, this, [this](const QString &previous, const QString &current) {
+        renameAutomationWidget(m_project.logic, previous, current);
+        if (m_project.recentEndpoints.contains(previous))
+            m_project.recentEndpoints.insert(current, m_project.recentEndpoints.take(previous));
+        if (m_project.recentTextSamples.contains(previous))
+            m_project.recentTextSamples.insert(current, m_project.recentTextSamples.take(previous));
+        auto points = m_project.logic.value(QStringLiteral("points")).toArray();
+        for (int i = 0; i < points.size(); ++i) {
+            auto point = points[i].toObject();
+            auto binding = point.value(QStringLiteral("binding")).toObject();
+            if (binding.value(QStringLiteral("sourceCardId")).toString() == previous) {
+                binding.insert(QStringLiteral("sourceCardId"), current);
+                point.insert(QStringLiteral("binding"), binding);
+                points[i] = point;
+            }
+        }
+        if (!m_project.logic.isEmpty())
+            m_project.logic.insert(QStringLiteral("points"), points);
+    });
+    connect(m_scene, &DesignScene::modified, this, [this](const QString &key) { recordChange(key); });
+    connect(m_properties, &PropertyEditor::modified, this, [this](const QString &key) {
+        m_scene->refreshSlaveTables(); // a slave card's areas and initial values show in the register tables
+        recordChange(key);
+    });
+    connect(m_properties, &PropertyEditor::projectSettingsChanged, this, [this](const QString &key) {
+        applyProjectSettings();
+        recordChange(key.isEmpty() ? key : QStringLiteral("project:") + key);
+    });
+    connect(m_properties, &PropertyEditor::message, this, &DesignerPage::notify);
+}
+
+void DesignerPage::zoomBy(qreal factor)
+{
+    const qreal next = m_view->transform().m11() * factor;
+    if (next > 0.2 && next < 4) {
+        m_view->scale(factor, factor);
+    }
+}
+
+void DesignerPage::fitCanvas()
+{
+    const QRectF page(QPointF(-16, -16), QSizeF(m_project.canvasWidth + 32, m_project.canvasHeight + 32));
+    const QSize viewport = m_view->viewport()->size();
+    if (viewport.isEmpty()) {
+        return;
+    }
+    const qreal scale = std::min({1.0, viewport.width() / page.width(), viewport.height() / page.height()});
+    m_view->setTransform(QTransform::fromScale(scale, scale));
+    m_view->centerOn(page.center());
+}
+
+void DesignerPage::applyProjectSettings()
+{
+    m_scene->setCanvasSize(QSize(m_project.canvasWidth, m_project.canvasHeight));
+    m_scene->setProjectParser(m_project.parserType());
+    m_scene->setBitProfiles(m_project.bitProfiles);
+    m_scene->setEnumTables(m_project.enumTables);
+    m_scene->setGridSize(m_project.gridSize);
+}
+
+Project DesignerPage::snapshot() const
+{
+    Project project = m_project;
+    project.widgets = m_scene->widgetsJson();
+    return project;
+}
+
+void DesignerPage::applyProjectEdit(const ProjectEdits::Mutation &mutation, const QString &mergeKey)
+{
+    const auto before = snapshot();
+    auto draft = before;
+    mutation(draft);
+    const bool enumsChanged = draft.enumTables != before.enumTables;
+    if (draft.logic == before.logic && draft.serial == before.serial && draft.frameTemplates == before.frameTemplates &&
+        draft.widgets == before.widgets && !enumsChanged)
+        return;
+    if (before.logic != draft.logic && !draft.logic.isEmpty() && !draft.logic.contains("id"))
+        draft.logic.insert("id", QUuid::createUuid().toString(QUuid::WithoutBraces));
+    m_properties->applyProjectDraft(draft);
+    m_project.enumTables = draft.enumTables;
+    if (enumsChanged || before.serial != draft.serial || before.parserType() != draft.parserType())
+        applyProjectSettings();
+    if (enumsChanged || before.widgets != draft.widgets || before.frameTemplates != draft.frameTemplates ||
+        before.logic.value(QStringLiteral("points")) != draft.logic.value(QStringLiteral("points")))
+        m_properties->refreshForm();
+    recordChange(mergeKey);
+}
+
+void DesignerPage::shareProjectActions(QWidget *host)
+{
+    host->addActions({m_saveAction, m_undoAction, m_redoAction});
+}
+
+bool DesignerPage::eventFilter(QObject *watched, QEvent *event)
+{
+    // QLineEdit normally accepts ShortcutOverride and consumes Undo. Route this project's keys
+    // through the very same actions even while typing, excluding editors owned by modal dialogs.
+    if ((event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress) &&
+        !QApplication::activeModalWidget()) {
+        auto *widget = qobject_cast<QWidget *>(watched);
+        auto *key = static_cast<QKeyEvent *>(event);
+        if (widget && key->modifiers().testFlag(Qt::ControlModifier)) {
+            bool owned = false;
+            for (auto *w = widget; w; w = w->isWindow() ? nullptr : w->parentWidget()) {
+                if (qobject_cast<QDialog *>(w))
+                    break;
+                if (w == this || w->actions().contains(m_saveAction)) {
+                    owned = true;
+                    break;
+                }
+            }
+            if (owned) {
+                const QKeySequence pressed(key->keyCombination());
+                for (auto *action : {m_saveAction, m_undoAction, m_redoAction}) {
+                    if (!action->shortcuts().contains(pressed)) continue;
+                    event->accept();
+                    if (event->type() == QEvent::KeyPress && !key->isAutoRepeat())
+                        action->trigger();
+                    return true;
+                }
+            }
+        }
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
+void DesignerPage::revealCanvasItem(const QString &id)
+{
+    if (auto *item = m_scene->findItem(id)) {
+        WidgetOutline::revealItem(item);
+        m_scene->selectIds({id});
+        m_view->centerOn(item);
+        m_view->setFocus();
+    }
+}
+
+QString DesignerPage::displayName() const
+{
+    const QString file = m_project.filePath.isEmpty() ? tr("未命名") : QFileInfo(m_project.filePath).fileName();
+    return (m_modified ? QStringLiteral("● ") : QString()) + file;
+}
+
+void DesignerPage::setModified(bool modified)
+{
+    m_modified = modified;
+    emit titleChanged(displayName());
+    if (modified) {
+        const bool keepPreview = m_keepPreviewOnNextChange;
+        m_keepPreviewOnNextChange = false;
+        emit projectChanged(keepPreview);
+        scheduleRecoverySnapshot();
+    } else {
+        clearRecovery();
+    }
+}
+
+void DesignerPage::setRecoveryDirectory(const QString &directory)
+{
+    m_lastRecoveredJson = {};
+    m_lastRecoveredSourcePath.clear();
+    m_recovery.setDirectory(directory);
+}
+
+void DesignerPage::setRecoveryIntervals(int debounceMs, int maxWaitMs)
+{
+    m_recoveryDebounceMs = std::max(1, debounceMs);
+    m_recoveryMaxWaitMs = std::max(m_recoveryDebounceMs, maxWaitMs);
+}
+
+void DesignerPage::scheduleRecoverySnapshot()
+{
+    m_recoveryDebounce.start(m_recoveryDebounceMs);
+    if (!m_recoveryMaxWait.isActive())
+        m_recoveryMaxWait.start(m_recoveryMaxWaitMs);
+}
+
+void DesignerPage::flushRecoverySnapshot()
+{
+    m_recoveryDebounce.stop();
+    m_recoveryMaxWait.stop();
+    if (!m_modified) {
+        clearRecovery();
+        return;
+    }
+    const Project current = snapshot();
+    const QJsonObject json = current.toJson();
+    if (json == m_lastRecoveredJson && current.filePath == m_lastRecoveredSourcePath)
+        return;
+    if (m_recovery.saveSnapshot(current, json)) {
+        m_lastRecoveredJson = json;
+        m_lastRecoveredSourcePath = current.filePath;
+    }
+}
+
+void DesignerPage::clearRecovery()
+{
+    m_recoveryDebounce.stop();
+    m_recoveryMaxWait.stop();
+    m_lastRecoveredJson = {};
+    m_lastRecoveredSourcePath.clear();
+    m_recovery.clearCurrent();
+}
+
+QList<ProjectRecoveryStore::RecoveryEntry> DesignerPage::orphanedRecoveries() const
+{
+    return m_recovery.scanOrphaned();
+}
+
+bool DesignerPage::loadRecovered(const ProjectRecoveryStore::RecoveryEntry &entry)
+{
+    Project project;
+    QString error;
+    if (!ProjectRecoveryStore::loadProject(entry, &project, &error)) {
+        emit notify(tr("无法恢复工程"), error, true);
+        return false;
+    }
+    if (!load(project))
+        return false;
+    m_savedIndex = -1;
+    setModified(true);
+    flushRecoverySnapshot();
+    ProjectRecoveryStore::removeEntry(entry);
+    const QString label = project.filePath.isEmpty() ? tr("未命名") : QFileInfo(project.filePath).fileName();
+    emit notify(tr("已恢复工程"), label, false);
+    return true;
+}
+
+void DesignerPage::discardRecovery(const ProjectRecoveryStore::RecoveryEntry &entry)
+{
+    ProjectRecoveryStore::removeEntry(entry);
+}
+
+void DesignerPage::showItemContextMenu(CanvasItem *target, const QPoint &globalPos)
+{
+    auto *menu = new FluentQt::RoundMenu(this);
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    const QList<CanvasItem *> selected = m_scene->selectedCanvasItems();
+    CanvasItem *single = selected.size() == 1 ? selected.first() : target;
+
+    if (!selected.isEmpty()) {
+        connect(menu->addAction(FluentQt::icon(FluentIcon::Copy), tr("复制")), &QAction::triggered, this,
+                &DesignerPage::copy);
+    }
+    connect(menu->addAction(FluentQt::icon(FluentIcon::Paste), tr("粘贴")), &QAction::triggered, this,
+            &DesignerPage::paste);
+    if (!selected.isEmpty()) {
+        connect(menu->addAction(FluentQt::icon(FluentIcon::Delete), tr("删除")), &QAction::triggered, m_scene,
+                &DesignScene::deleteSelected);
+    }
+
+    if (single && selected.size() == 1) {
+        if (CanvasItem *parent = single->containerParent()) {
+            menu->addSeparator();
+            connect(menu->addAction(FluentQt::icon(FluentIcon::Return), tr("移出容器")), &QAction::triggered, this,
+                    [this, single, parent]() {
+                        parent->removeChild(single);
+                        single->snapToGrid();
+                        emit m_scene->itemPropertiesChanged(single);
+                        emit m_scene->modified();
+                    });
+            const bool tabs = parent->typeName() == QLatin1String("TabWidget");
+            QList<CanvasItem *> siblings;
+            for (CanvasItem *c : parent->containerChildren()) {
+                if (!tabs || c->tabIndex() == single->tabIndex()) {
+                    siblings.append(c);
+                }
+            }
+            const int idx = int(siblings.indexOf(single));
+            if (idx > 0) {
+                connect(menu->addAction(FluentQt::icon(FluentIcon::Up), tr("在容器内上移")), &QAction::triggered, this,
+                        [this, single, parent]() {
+                            if (parent->moveChildBy(single, -1)) {
+                                emit m_scene->modified();
+                            }
+                        });
+            }
+            if (idx >= 0 && idx + 1 < siblings.size()) {
+                connect(menu->addAction(FluentQt::icon(FluentIcon::Down), tr("在容器内下移")), &QAction::triggered,
+                        this, [this, single, parent]() {
+                            if (parent->moveChildBy(single, 1)) {
+                                emit m_scene->modified();
+                            }
+                        });
+            }
+            if (tabs) {
+                const QStringList pages = parent->tabPageNames();
+                if (pages.size() > 1) {
+                    auto *sub = new FluentQt::RoundMenu(tr("移动到分页"), menu);
+                    for (int i = 0; i < pages.size(); ++i) {
+                        QAction *a = sub->addAction(pages.at(i));
+                        a->setEnabled(i != single->tabIndex());
+                        connect(a, &QAction::triggered, this, [this, single, parent, i]() {
+                            if (parent->moveChildToTab(single, i)) {
+                                emit m_scene->modified();
+                            }
+                        });
+                    }
+                    menu->addMenu(sub);
+                }
+            }
+            connect(menu->addAction(tr("选中父容器")), &QAction::triggered, this, [this, parent]() {
+                m_scene->clearSelection();
+                parent->setSelected(true);
+            });
+        }
+        if (single->isContainer() && !single->containerChildren().isEmpty()) {
+            menu->addSeparator();
+            connect(menu->addAction(tr("选中子控件")), &QAction::triggered, this, [this, single]() {
+                m_scene->clearSelection();
+                for (CanvasItem *c : single->containerChildren()) {
+                    if (c->isVisible()) {
+                        c->setSelected(true);
+                    }
+                }
+            });
+        }
+    }
+    menu->exec(globalPos, true);
+}
+
+void DesignerPage::rememberEndpoint(const QString &connectionId, const QString &endpoint)
+{
+    if (connectionId.isEmpty())
+        return;
+    auto &recent = m_project.recentEndpoints[connectionId];
+    if (!recent.contains(endpoint)) {
+        if (recent.size() >= 16)
+            recent.removeFirst();
+        recent.append(endpoint);
+    }
+}
+
+void DesignerPage::rememberTextSample(const QString &connectionId, const Message &message)
+{
+    m_project.recentTextSamples.insert(connectionId, message);
+}
+
+void DesignerPage::addPointFromPreview(const QJsonObject &binding, const QString &name)
+{
+    m_keepPreviewOnNextChange = true;
+    m_properties->addDataPoint(binding, name);
+    m_keepPreviewOnNextChange = false;
+}
+
+bool DesignerPage::load(const Project &project)
+{
+    QString error;
+    m_scene->setAssetBaseDir(project.assetBaseDir());
+    if (!m_scene->loadWidgets(project.widgets, &error)) {
+        emit notify(tr("无法打开工程"), error, true);
+        return false;
+    }
+    m_project = project;
+    m_properties->showItem(nullptr);
+    m_properties->setProject(&m_project);
+    m_aiAssistant->clearConversation();
+    m_aiAssistant->setSelectedItems({});
+    applyProjectSettings();
+    m_outline->rebuild();
+    // Once the view has its size: a page larger than the view opens fitted.
+    QTimer::singleShot(0, this, [this]() { fitCanvas(); });
+    resetHistory();
+    setModified(false);
+    emit projectChanged();
+    return true;
+}
+
+void DesignerPage::applyAiProject(const Project &patched, const QStringList &selectIds)
+{
+    m_properties->showItem(nullptr);
+    QString error;
+    if (!m_scene->loadWidgets(patched.widgets, &error)) {
+        emit notify(tr("无法应用 AI 变更"), error, true);
+        return;
+    }
+    m_project = patched;
+    m_properties->setProject(&m_project);
+    applyProjectSettings();
+    m_scene->selectIds(selectIds);
+    m_aiAssistant->setSelectedItems(m_scene->selectedCanvasItems());
+    recordChange();
+    emit notify(tr("已应用 AI 变更"), tr("可按 Ctrl+Z 撤销此次修改"), false);
+}
+
+// ---------------------------------------------------------------------------
+// Undo and redo
+// ---------------------------------------------------------------------------
+
+void DesignerPage::resetHistory()
+{
+    m_history = {HistoryStep{snapshot().toJson(), editorPages()}};
+    m_historyIndex = 0;
+    m_savedIndex = 0;
+    m_lastMergeKey.clear();
+    m_pasteContent.clear();
+    m_pasteCount = 0;
+    updateEditActions();
+}
+
+void DesignerPage::recordChange(const QString &mergeKey)
+{
+    const QJsonObject state = snapshot().toJson();
+    if (state == m_history.at(m_historyIndex).project) {
+        return; // a click that moved nothing
+    }
+    // A burst of edits is one step, but never folded into the saved design, which undo must still reach.
+    const bool merge = !mergeKey.isEmpty() && mergeKey == m_lastMergeKey && m_historyIndex > 0 &&
+                       m_historyIndex + 1 == m_history.size() && m_historyIndex != m_savedIndex;
+    if (merge) {
+        m_history[m_historyIndex] = {state, editorPages()};
+    } else {
+        m_history.erase(m_history.begin() + m_historyIndex + 1, m_history.end());
+        if (m_savedIndex > m_historyIndex) {
+            m_savedIndex = -1;
+        }
+        m_history.append(HistoryStep{state, editorPages()});
+        ++m_historyIndex;
+        if (m_history.size() > kHistoryLimit) {
+            m_history.removeFirst();
+            --m_historyIndex;
+            m_savedIndex = std::max(-1, m_savedIndex - 1);
+        }
+    }
+    m_lastMergeKey = mergeKey;
+    m_outline->rebuild();
+    setModified(m_historyIndex != m_savedIndex);
+    updateEditActions();
+}
+
+void DesignerPage::undo()
+{
+    emit finishProjectField();
+    if (canUndo()) {
+        restore(m_historyIndex - 1);
+    }
+}
+
+void DesignerPage::redo()
+{
+    emit finishProjectField();
+    if (canRedo()) {
+        restore(m_historyIndex + 1);
+    }
+}
+
+QHash<QString, int> DesignerPage::editorPages() const
+{
+    QHash<QString, int> pages;
+    for (const CanvasItem *item : m_scene->allItems()) {
+        if (item->typeName() == QLatin1String("TabWidget"))
+            pages.insert(item->widgetId(), item->editorPage());
+    }
+    return pages;
+}
+
+void DesignerPage::restore(int index)
+{
+    QStringList selected;
+    for (const CanvasItem *item : m_scene->selectedCanvasItems()) {
+        selected.append(item->widgetId());
+    }
+    const auto &step = m_history.at(index);
+    Project project = Project::fromTrustedJson(step.project);
+    project.filePath = m_project.filePath;
+    project.recentEndpoints = m_project.recentEndpoints;
+    project.recentTextSamples = m_project.recentTextSamples;
+    m_properties->showItem(nullptr);
+    QString error;
+    if (!m_scene->loadWidgets(project.widgets, &error)) {
+        emit notify(tr("无法撤销"), error, true);
+        return;
+    }
+    m_historyIndex = index;
+    m_lastMergeKey.clear();
+    m_project = project;
+    m_properties->setProject(&m_project);
+    applyProjectSettings();
+    {
+        const QSignalBlocker blocker(m_scene);
+        for (CanvasItem *item : m_scene->allItems()) {
+            const auto it = step.editorPages.constFind(item->widgetId());
+            if (it != step.editorPages.constEnd())
+                item->setEditorPage(it.value());
+        }
+    }
+    m_scene->selectIds(selected);
+    m_outline->rebuild();
+    const bool modified = m_historyIndex != m_savedIndex;
+    setModified(modified);
+    if (!modified) {
+        emit projectChanged(); // back at the saved design, but still not the design the preview has
+    }
+    updateEditActions();
+}
+
+void DesignerPage::updateEditActions()
+{
+    if (!m_undoAction) {
+        return;
+    }
+    m_undoAction->setEnabled(canUndo());
+    m_redoAction->setEnabled(canRedo());
+    m_copyAction->setEnabled(!m_scene->selectedCanvasItems().isEmpty());
+}
+
+// ---------------------------------------------------------------------------
+// Copy and paste
+// ---------------------------------------------------------------------------
+
+void DesignerPage::copy()
+{
+    const auto widgets = copyTemplateReferences(m_project, m_scene->selectionJson());
+    if (widgets.isEmpty()) {
+        return;
+    }
+    QJsonObject document{{QStringLiteral("version"), Project::formatVersion(widgets)}, {QStringLiteral("widgets"), widgets}};
+    document.insert(QStringLiteral("assetBaseDir"), m_project.assetBaseDir());
+    const auto templates = referencedFrameTemplates(m_project.frameTemplates, widgets);
+    if (!templates.isEmpty())
+        document.insert(QStringLiteral("frameTemplates"), templates);
+    const auto tables = referencedEnums(m_project.enumTables, widgets);
+    if (!tables.isEmpty())
+        document.insert(QStringLiteral("enumTables"), tables);
+    const QByteArray json = QJsonDocument(document).toJson(QJsonDocument::Compact);
+    auto *mime = new QMimeData;
+    mime->setData(QLatin1String(WidgetsClipboardType), json);
+    mime->setText(QString::fromUtf8(json));
+    QGuiApplication::clipboard()->setMimeData(mime);
+}
+
+void DesignerPage::paste()
+{
+    const QMimeData *mime = QGuiApplication::clipboard()->mimeData();
+    QByteArray content;
+    std::optional<QJsonObject> document;
+    if (mime && mime->hasFormat(QLatin1String(WidgetsClipboardType))) {
+        content = mime->data(QLatin1String(WidgetsClipboardType));
+        document = clipboardDocument(content, false);
+    }
+    if (!document && mime && mime->hasText()) {
+        content = mime->text().toUtf8();
+        document = clipboardDocument(content, true);
+    }
+    // Checked as opening a project checks them; a link card's frame format against this project's mode.
+    if (document) {
+        const auto enums = document->value(QStringLiteral("enumTables"));
+        if (enums.isUndefined() || enums.isObject()) {
+            auto definitions = referencedEnums(m_project.enumTables, document->value(QStringLiteral("widgets")).toArray());
+            const auto incoming = enums.toObject();
+            for (auto it = incoming.begin(); it != incoming.end(); ++it)
+                definitions.insert(it.key(), it.value());
+            if (!definitions.isEmpty())
+                document->insert(QStringLiteral("enumTables"), definitions);
+        }
+        document->insert(QStringLiteral("serial"), QJsonObject{{QStringLiteral("parser"), m_project.parserType()},
+                                                               {QStringLiteral("parserConfig"), m_project.parserConfig()}});
+        const auto library = document->value(QStringLiteral("frameTemplates"));
+        if (library.isUndefined() || library.isObject()) {
+            auto definitions = library.toObject();
+            auto missing = referencedFrameTemplates(m_project.frameTemplates,
+                                                      document->value(QStringLiteral("widgets")).toArray());
+            for (const auto &id : definitions.keys())
+                missing.remove(id);
+            mergeFrameTemplateLibrary(definitions, missing);
+            if (!definitions.isEmpty())
+                document->insert(QStringLiteral("frameTemplates"), definitions);
+        }
+    }
+    Project clipboard;
+    QString error;
+    if (!document || !Project::fromJson(*document, &clipboard, &error, true) || clipboard.widgets.isEmpty()) {
+        emit warning(tr("剪贴板里没有可粘贴的控件"), error);
+        return;
+    }
+    const QList<CanvasItem *> selected = m_scene->selectedCanvasItems();
+    CanvasItem *container = selected.size() == 1 && selected.first()->isContainer() ? selected.first() : nullptr;
+    const QString target = container ? container->widgetId() : QString();
+    m_pasteCount = content == m_pasteContent && target == m_pasteTarget ? m_pasteCount + 1 : 1;
+    m_pasteContent = content;
+    m_pasteTarget = target;
+    const auto previous = m_project.frameTemplates;
+    const auto previousEnums = m_project.enumTables;
+    const auto sourceBase = document->value(QStringLiteral("assetBaseDir")).toString();
+    if (QDir::isAbsolutePath(sourceBase))
+        clipboard.widgets = rebasedAssets(clipboard.widgets, QDir(sourceBase), QDir(m_project.assetBaseDir()));
+    clipboard.widgets = importEnumReferences(clipboard.widgets, clipboard.enumTables, m_project.enumTables);
+    m_scene->setEnumTables(m_project.enumTables);
+    m_project.frameTemplates = importClipboardFrameTemplates(clipboard, previous);
+    if (m_scene->paste(clipboard.widgets, container, m_pasteCount).isEmpty()) {
+        m_project.frameTemplates = previous;
+        m_project.enumTables = previousEnums;
+        m_scene->setEnumTables(previousEnums);
+    }
+}
+
+bool DesignerPage::maybeSave()
+{
+    emit finishProjectField();
+    if (!m_modified) {
+        return true;
+    }
+    FluentQt::MessageBox box(tr("保存更改？"), tr("“%1”有未保存的更改。").arg(displayName().remove(QStringLiteral("● "))),
+                             window());
+    box.yesButton()->setText(tr("保存"));
+    box.cancelButton()->setText(tr("取消"));
+    auto *discard = new FluentQt::PushButton(&box);
+    discard->setText(tr("不保存"));
+    // Stretch 1, like the box's own buttons, so the three share the row evenly.
+    box.buttonLayout()->insertWidget(1, discard, 1, Qt::AlignVCenter);
+    bool discarded = false;
+    connect(discard, &QPushButton::clicked, &box, [&box, &discarded]() {
+        discarded = true;
+        box.reject();
+    });
+    if (box.exec() == QDialog::Accepted) {
+        return save();
+    }
+    return discarded;
+}
+
+bool DesignerPage::newProject()
+{
+    if (!maybeSave()) {
+        return false;
+    }
+    load(blankProject());
+    return true;
+}
+
+void DesignerPage::showRecentProjectsMenu(const QPoint &globalPos)
+{
+    auto *menu = new FluentQt::RoundMenu(this);
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    const QStringList recent = loadRecentProjects();
+    if (recent.isEmpty()) {
+        QAction *empty = menu->addAction(tr("暂无最近打开的工程"));
+        empty->setEnabled(false);
+    } else {
+        for (const QString &file : recent) {
+            const QFileInfo info(file);
+            QAction *entry = menu->addAction(
+                QStringLiteral("%1  (%2)").arg(info.fileName(), info.dir().dirName()));
+            entry->setToolTip(QDir::toNativeSeparators(file));
+            connect(entry, &QAction::triggered, this, [this, file]() { openProject(file); });
+        }
+        menu->addSeparator();
+        QAction *clearAct = menu->addAction(tr("清空最近列表"));
+        connect(clearAct, &QAction::triggered, this, []() { QSettings().remove(RecentProjectsKey); });
+    }
+    menu->exec(globalPos.isNull() ? QCursor::pos() : globalPos, true);
+}
+
+bool DesignerPage::openProject(const QString &path)
+{
+    if (!maybeSave()) {
+        return false;
+    }
+    QString file = path;
+    if (file.isEmpty()) {
+        const QString remembered = QSettings().value(LastProjectDirKey).toString();
+        const QString startDir = !remembered.isEmpty() && QDir(remembered).exists()
+                                     ? remembered
+                                     : (m_project.filePath.isEmpty() ? QString() : QFileInfo(m_project.filePath).absolutePath());
+        file = QFileDialog::getOpenFileName(this, tr("打开工程"), startDir, projectFilter());
+        if (file.isEmpty()) {
+            return false;
+        }
+    }
+    Project project;
+    QString error;
+    if (!Project::loadForEditing(file, &project, &error)) {
+        emit notify(tr("无法打开工程"), error, true);
+        return false;
+    }
+    load(project);
+    rememberProjectPath(file);
+    emit notify(tr("已打开"), QFileInfo(file).fileName(), false);
+    return true;
+}
+
+bool DesignerPage::save()
+{
+    emit finishProjectField();
+    return m_project.filePath.isEmpty() ? saveAs() : saveTo(m_project.filePath);
+}
+
+bool DesignerPage::saveAs()
+{
+    emit finishProjectField();
+    QString suggested = m_project.filePath;
+    if (suggested.isEmpty()) {
+        const QString remembered = QSettings().value(LastProjectDirKey).toString();
+        const QString baseName = m_project.appName + QStringLiteral(".uidp");
+        suggested = !remembered.isEmpty() && QDir(remembered).exists() ? QDir(remembered).filePath(baseName) : baseName;
+    }
+    QString file = QFileDialog::getSaveFileName(this, tr("保存工程"), suggested, projectFilter());
+    if (file.isEmpty()) {
+        return false;
+    }
+    if (QFileInfo(file).suffix().isEmpty()) {
+        file += QStringLiteral(".uidp");
+    }
+    return saveTo(file);
+}
+
+bool DesignerPage::saveTo(const QString &path)
+{
+    // Relative asset paths follow the project to its new folder. Rebase on the
+    // staged copy first so a failed save never mutates the live session.
+    const QDir oldBase(m_project.assetBaseDir());
+    const QDir newBase(QFileInfo(path).absolutePath());
+    const bool moved = oldBase.absolutePath() != newBase.absolutePath();
+    Project project = snapshot();
+    if (moved) {
+        project.widgets = rebasedAssets(project.widgets, oldBase, newBase);
+        project.icon = rebasedPath(project.icon, oldBase, newBase);
+    }
+    QString error;
+    if (!project.saveForEditing(path, &error)) {
+        emit notify(tr("保存失败"), error, true);
+        return false;
+    }
+    const auto savedPath = QFileInfo(path).absoluteFilePath();
+    const bool pathChanged = savedPath != m_project.filePath;
+    m_project.filePath = savedPath;
+    if (moved) {
+        m_project.icon = project.icon;
+        for (CanvasItem *item : m_scene->allItems()) {
+            const auto props = item->properties();
+            const auto updated = rebasedAssetProperties(item->typeName(), props, oldBase, newBase);
+            for (auto it = updated.begin(); it != updated.end(); ++it)
+                if (it.value() != props.value(it.key()))
+                    item->setPropertyValue(it.key(), it.value());
+        }
+    }
+    m_scene->setAssetBaseDir(m_project.assetBaseDir());
+    // The undo steps follow too, so undoing past the save still finds its assets.
+    if (moved) {
+        for (HistoryStep &step : m_history) {
+            QJsonObject &state = step.project;
+            state.insert(QStringLiteral("widgets"),
+                         rebasedAssets(state.value(QStringLiteral("widgets")).toArray(), oldBase, newBase));
+            const QString icon = rebasedPath(state.value(QStringLiteral("icon")).toString(), oldBase, newBase);
+            if (!icon.isEmpty()) {
+                state.insert(QStringLiteral("icon"), icon);
+            }
+        }
+        const QList<CanvasItem *> selected = m_scene->selectedCanvasItems();
+        m_properties->showItem(nullptr);
+        if (selected.size() == 1) {
+            m_properties->showItem(selected.first());
+        }
+    }
+    m_history[m_historyIndex].project = project.toJson();
+    m_savedIndex = m_historyIndex;
+    m_lastMergeKey.clear();
+    setModified(false);
+    rememberProjectPath(m_project.filePath);
+    if (pathChanged)
+        emit projectChanged(true);
+    else
+        emit projectRevised();
+    emit notify(tr("已保存"), QFileInfo(path).fileName(), false);
+    const auto issues = collectProjectIssues(project);
+    if (!issues.isEmpty())
+        emit warning(tr("已保存工程，仍有 %1 项配置待完善").arg(issues.size()), issues.first().message);
+    return true;
+}
+
+} // namespace fhmi

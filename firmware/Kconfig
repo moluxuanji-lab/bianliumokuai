@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+mainmenu "Bianliu communication board"
+
+source "Kconfig.zephyr"
+
+menu "Communication router"
+
+config COMM_ROUTER_STACK_SIZE
+	int "Router thread stack size"
+	default 3072
+	range 2048 8192
+
+config COMM_ROUTER_PRIORITY
+	int "Router thread priority"
+	default 4
+	range 0 10
+
+endmenu

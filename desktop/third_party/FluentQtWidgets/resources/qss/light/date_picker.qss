@@ -1,0 +1,106 @@
+QFrame[fqw="DatePicker"] {
+    background: rgba(255, 255, 255, 0.7);
+    border: 1px solid rgba(0, 0, 0, 0.073);
+    border-bottom: 1px solid rgba(0, 0, 0, 0.183);
+    border-radius: 5px;
+    outline: none;
+}
+
+QFrame[fqw="DatePicker"]:hover {
+    background-color: rgba(249, 249, 249, 0.5);
+}
+
+QFrame[fqw="DatePicker"][pressed="true"] {
+    background: rgba(249, 249, 249, 0.3);
+    border-bottom: 1px solid rgba(0, 0, 0, 0.073);
+}
+
+QFrame[fqw="DatePicker"]:disabled {
+    color: rgba(0, 0, 0, 0.36);
+    background: rgba(255, 255, 255, 0.3);
+    border: 1px solid rgba(0, 0, 0, 0.06);
+    border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+}
+
+QFrame[fqw="DatePicker"] QPushButton#pickerButton {
+    font: 14px --FontFamilies;
+    color: rgba(0, 0, 0, 0.6);
+    background-color: transparent;
+    border: none;
+    outline: none;
+    padding-left: 10px;
+    padding-right: 10px;
+}
+
+QFrame[fqw="DatePicker"] QPushButton#pickerButton:disabled {
+    color: rgba(0, 0, 0, 0.36);
+}
+
+QFrame[fqw="DatePicker"] QPushButton#pickerButton[hasBorder="true"]:enabled {
+    border-right: 1px solid rgba(0, 0, 0, 0.073);
+}
+
+QFrame[fqw="DatePicker"] QPushButton#pickerButton[hasBorder="true"]:disabled {
+    border-right: 1px solid rgba(0, 0, 0, 0.06);
+}
+
+QFrame[fqw="DatePicker"] QPushButton#pickerButton[hasBorder="false"] {
+    border-right: transparent;
+}
+
+QFrame[fqw="DatePicker"] QPushButton#pickerButton[enter="true"]:enabled {
+    color: rgba(0, 0, 0, 0.896);
+}
+
+QFrame[fqw="DatePicker"] QPushButton#pickerButton[hasValue="true"]:enabled {
+    color: rgb(0, 0, 0);
+}
+
+QFrame[fqw="DatePicker"] QPushButton#pickerButton[pressed="true"] {
+    color: rgba(0, 0, 0, 0.6);
+}
+
+QFrame[fqw="DatePicker"] QPushButton#pickerButton[align="center"] {
+    text-align: center;
+}
+
+QFrame[fqw="DatePicker"] QPushButton#pickerButton[align="left"] {
+    text-align: left;
+}
+
+QFrame[fqw="DatePicker"] QPushButton#pickerButton[align="right"] {
+    text-align: right;
+}
+
+QFrame[fqw="DatePickerPanel"] {
+    background-color: rgb(249, 249, 249);
+    border: 1px solid rgba(0, 0, 0, 0.14);
+    border-radius: 7px;
+}
+
+QFrame[fqw="DatePickerPanel"] QListWidget[cycleColumn="true"] {
+    color: black;
+    background-color: transparent;
+    border: none;
+    outline: none;
+    font: 14px --FontFamilies;
+}
+
+QFrame[fqw="DatePickerPanel"] QListWidget[cycleColumn="true"]::item {
+    color: black;
+    background-color: transparent;
+    border: none;
+    border-radius: 5px;
+    margin: 0 4px;
+    padding-left: 11px;
+    padding-right: 11px;
+}
+
+QFrame[fqw="DatePickerPanel"] QListWidget[cycleColumn="true"]::item:hover,
+QFrame[fqw="DatePickerPanel"] QListWidget[cycleColumn="true"]::item:selected {
+    background-color: rgba(0, 0, 0, 9);
+}
+
+QFrame[fqw="DatePickerPanel"] QListWidget[cycleColumn="true"]::item:selected:active {
+    background-color: rgba(0, 0, 0, 6);
+}

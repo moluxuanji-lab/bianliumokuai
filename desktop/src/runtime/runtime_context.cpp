@@ -1,0 +1,1297 @@
+#include "runtime/runtime_context.h"
+#include "core/can_frame.h"
+#include "core/frame_templates.h"
+#include "core/i18n.h"
+#include "core/industrial_catalog.h"
+#include "core/project_logic.h"
+
+#include "comm/can/can_link.h"
+#include "comm/modbus_slave.h"
+#include "runtime/app_dialog.h"
+#include "runtime/automation_engine.h"
+#include "runtime/hmi_widget.h"
+#include "runtime/modbus_poller.h"
+#include "runtime/periodic_sender.h"
+#include "runtime/ui_helpers.h"
+#include <FluentQtWidgets/Widgets/Label.h>
+#include <FluentQtWidgets/Widgets/LineEdit.h>
+#include <QtCore/QCryptographicHash>
+#include <QtCore/QEventLoop>
+#include <QtCore/QFileInfo>
+#include <QtCore/QMetaMethod>
+#include <QtCore/QScopedValueRollback>
+#include <QtCore/QStandardPaths>
+#include <QtCore/QTimer>
+#include <QtWidgets/QApplication>
+#include <QtWidgets/QGraphicsProxyWidget>
+#include <QtWidgets/QGraphicsView>
+
+#include <algorithm>
+
+namespace fhmi {
+
+namespace {
+
+QString commandSummary(const EncodedCommand &command, const QString &mode)
+{
+    const auto tr = [](const char *source) { return QCoreApplication::translate("fhmi", source); };
+    switch (command.kind) {
+    case EncodedCommand::Kind::Bytes:
+        if (!command.frames.isEmpty())
+            return tr("HEX · %1 帧 · %2 字节").arg(command.frames.size()).arg(command.bytes.size());
+        return tr("%1 · %2 字节").arg(translated(mode)).arg(command.bytes.size());
+    case EncodedCommand::Kind::Can:
+        return tr("CAN 报文 %1").arg(command.can.target);
+    case EncodedCommand::Kind::CanFrame:
+        return tr("CAN 报文 %1 · %2 字节")
+            .arg(Can::idText(command.frame.id, command.frame.extended)).arg(command.frame.data.size());
+    case EncodedCommand::Kind::Modbus:
+    case EncodedCommand::Kind::S7:
+        return CommandEncoder::describe(command, mode).simplified();
+    }
+    return {};
+}
+
+QString commandDetails(const EncodedCommand &command, const QString &mode, const QStringList &labels,
+                       const QList<SendTarget> &targets, bool periodic)
+{
+    const auto tr = [](const char *source) { return QCoreApplication::translate("fhmi", source); };
+    QStringList details;
+    if (command.kind != EncodedCommand::Kind::Can) {
+        details.append(tr("发送目标\n%1\n\n发送内容\n%2")
+                           .arg(labels.join(u'\n'), CommandEncoder::describe(command, mode)));
+    } else {
+        for (const auto &target : targets) {
+            auto *link = static_cast<CanLink *>(target.link.data());
+            QString error;
+            const auto payload = link->prepare(command.can, &error);
+            QString content = error;
+            if (payload) {
+                content = Can::frameLine(payload->frame);
+                if (!payload->signalMask.isEmpty())
+                    content += u'\n' + CommandEncoder::describe(command, mode);
+                if (!periodic && payload->periodMs > 0)
+                    content += u'\n' + tr("循环周期 %1 ms").arg(payload->periodMs);
+            }
+            details.append(tr("发送目标\n%1\n\n发送内容\n%2").arg(target.label(), content));
+        }
+    }
+    if (!command.inputValues.isEmpty())
+        details.append(tr("输入值\n%1").arg(CommandEncoder::inputValuesText(command, true)));
+    if (!command.framingNotice.isEmpty())
+        details.append(command.framingNotice);
+    return details.join(QStringLiteral("\n\n"));
+}
+
+QWidget *commandDialogHost(HmiWidget *sender) { return visibleWindow(sender); }
+
+} // namespace
+
+RuntimeContext::RuntimeContext(QObject *parent) : QObject(parent), m_hub(new CommHub(this))
+{
+    m_periodic = new PeriodicSender(m_hub, this);
+    connect(m_periodic, &PeriodicSender::failed, this,
+            [this](const QString &error) { notify(tr("周期发送"), error, NotifyType::Warning); });
+    m_data = new ProjectData(this);
+    m_alarmSound = new QTimer(this);
+    m_alarmSound->setInterval(5000);
+    connect(m_alarmSound, &QTimer::timeout, this, [this] {
+        if (m_active && m_data->audible())
+            QApplication::beep();
+    });
+    connect(m_data, &ProjectData::storageError, this,
+            [this](const QString &error) { notify(tr("报警历史"), error, NotifyType::Error); });
+    connect(m_data, &ProjectData::valuesChanged, this, [this](const Message &values) {
+        for (const auto &binding : m_bindings) {
+            if (binding.parseMode != ParseMode::DataPoint || !values.contains(binding.key))
+                continue;
+            const auto widget = m_widgets.value(binding.widgetId);
+            const auto sample = m_data->sample(binding.key);
+            if (widget) {
+                const bool fault = sample.quality != DataQuality::Current && sample.quality != DataQuality::Waiting;
+                widget->setBindingProblem(fault ? dataQualityText(sample.quality) : QString(), sample.detail);
+                if (fault)
+                    widget->setBindingStatus(HmiWidget::BindingStatus::Stale);
+            }
+            push(binding, values.value(binding.key));
+        }
+    });
+    connect(m_data, &ProjectData::alarmRaised, this, [this](const AlarmState &alarm) {
+        notify(tr("%1 级报警 · %2").arg(alarm.level).arg(alarm.id), alarm.text,
+               alarm.level >= 3 ? NotifyType::Error : NotifyType::Warning, 5000);
+        if (m_alarmSound->property("enabled").toBool() && m_data->audible())
+            QApplication::beep();
+    });
+    m_automation = new AutomationEngine(this);
+    m_poller = new ModbusPoller(this);
+    m_writeDrainTimer = new QTimer(this);
+    m_writeDrainTimer->setInterval(10);
+    connect(m_writeDrainTimer, &QTimer::timeout, this, [this] {
+        if (!hasPendingWrites())
+            m_writeDrainTimer->stop();
+    });
+    m_s7 = new S7Client(this);
+    m_s7Timer = new QTimer(this);
+    m_s7Timer->setInterval(100);
+    connect(m_s7Timer,&QTimer::timeout,this,[this] {
+        QList<S7::Need> needs;
+        for(const auto &binding:m_bindings) {
+            const auto widget=m_widgets.value(binding.widgetId);
+            if (binding.s7 && (!binding.projectPoint.isEmpty() || (widget && widget->isVisible())))
+                needs.append({binding.sourceCardId, *binding.s7});
+        }
+        for(const auto &curves:m_s7Curves) needs.append(curves);
+        m_s7->setNeeds(needs);
+    });
+    connect(m_s7,&S7Client::sampleReceived,this,[this](const S7::Sample &sample) {
+        if(!m_active)return;
+        for(const auto &binding:m_bindings) {
+            if(!binding.s7 || binding.sourceCardId!=sample.sourceCardId || binding.s7->address.canonical!=sample.address
+                || binding.s7->type.name!=sample.dataType)continue;
+            if (!binding.projectPoint.isEmpty()) {
+                const DataSource source{sample.sourceCardId, 0, {}};
+                if (sample.quality == QLatin1String("good")) {
+                    const auto value = binding.evaluateStrict(sample.value);
+                    m_data->setSample(binding.projectPoint, value, source,
+                                      value.isValid() ? DataQuality::Current : DataQuality::ConversionFailed,
+                                      sample.timestamp, value.isValid() ? QString() : binding.expression);
+                } else {
+                    m_data->setSample(binding.projectPoint, {}, source, DataQuality::Old, sample.timestamp);
+                }
+            } else if (auto widget = m_widgets.value(binding.widgetId)) {
+                widget->setProperty("s7Quality",sample.quality);
+                widget->setProperty("s7Timestamp",sample.timestamp);
+                if (sample.quality != QLatin1String("good")) {
+                    if (widget->bindingStatus() == HmiWidget::BindingStatus::Live)
+                        widget->setBindingStatus(HmiWidget::BindingStatus::Stale);
+                    widget->setBindingProblem(dataQualityText(DataQuality::Old), sample.quality);
+                } else {
+                    widget->setToolTip(QString());
+                    push(binding, sample.value);
+                }
+            }
+        }
+        m_data->evaluate();
+        emit s7Sample(sample);
+    });
+    connect(m_s7, &S7Client::statusChanged, this, [this](const QString &id, bool, const QString &message) {
+        emit m_hub->linkInfo(message, DataSource{id, 0, {}});
+    });
+    connect(m_s7, &S7Client::errorOccurred, this, [this](const QString &id, const QString &message) {
+        emit m_hub->linkError(message, DataSource{id, 0, {}});
+    });
+    connect(m_s7,&S7Client::writeFinished,this,[this](const QString &id,bool success,const QString &error) {
+        DataSource source;
+        source.connectionId = id;
+        if (success)
+            emit m_hub->linkInfo(tr("S7 写入已收到设备应答"), source);
+        else {
+            emit m_hub->linkError(error, source);
+            notify(tr("S7 写入"), error, NotifyType::Error);
+        }
+    });
+    m_steady.start();
+    connect(m_hub, &CommHub::unitReceived, this, &RuntimeContext::onUnit);
+    connect(m_hub, &CommHub::canFrameDecoded, this, &RuntimeContext::onCanFrame);
+    connect(m_hub, &CommHub::wireReceived, this, &RuntimeContext::onReplyBytes);
+    connect(m_hub, &CommHub::linksChanged, this, [this] { pruneReplyWaits(); });
+    connect(m_hub, &CommHub::linkDisconnected, this, [this] { pruneReplyWaits(); });
+    connect(m_hub, &CommHub::streamClosed, this, [this](const DataSource &source, Link *link) {
+        pruneReplyWaits(link ? link : m_hub->sourceLink(source), source.endpoint);
+        for (BindingEntry &binding : m_bindings) {
+            binding.resetStream(source.stream);
+            auto sample = m_widgetSamples.find(binding.widgetId);
+            if (sample != m_widgetSamples.end() && sample->close(source.stream))
+                applyWidgetSample(binding, sample->sample());
+        }
+        m_data->invalidateStream(source.stream);
+    });
+}
+
+void RuntimeContext::registerWidget(const QString &id, HmiWidget *widget)
+{
+    if (!id.isEmpty()) {
+        widget->setProperty("fhmiWidgetId",id);
+        m_widgets.insert(id, widget);
+    }
+}
+
+HmiWidget *RuntimeContext::registeredWidget(const QString &id) const
+{
+    return m_widgets.value(id);
+}
+
+QString RuntimeContext::widgetPreferencesGroup(const HmiWidget &widget) const
+{
+    const QString id = widget.property("fhmiWidgetId").toString();
+    if (m_projectPreferencesGroup.isEmpty() || id.isEmpty())
+        return {};
+    return m_projectPreferencesGroup + u'/' + widget.typeName() + u'/' + QString::fromLatin1(id.toUtf8().toHex());
+}
+
+std::optional<CommandEncoder::InputValue> RuntimeContext::inputValue(const QString &id) const
+{
+    if (const auto name = pointNameForInput(id); !name.isEmpty()) {
+        if (isLegacyPointInput(id)) {
+            const auto widget = m_widgets.value(id);
+            if (widget && widget->typeName() == QLatin1String("LineEdit"))
+                return std::nullopt;
+        }
+        const auto sample = m_data->sample(name);
+        if (sample.quality != DataQuality::Current)
+            return std::nullopt;
+        return CommandEncoder::InputValue{sample.value, name};
+    }
+    const auto widget = m_widgets.value(widgetIdForInput(id));
+    const auto value = widget ? widget->inputValue() : std::nullopt;
+    if (!value)
+        return std::nullopt;
+    return CommandEncoder::InputValue{*value, widget->properties().value(QStringLiteral("title")).toString().trimmed()};
+}
+
+bool RuntimeContext::CommandTargets::operator==(const CommandTargets &other) const
+{
+    return links == other.links && slaves == other.slaves && s7Session == other.s7Session;
+}
+
+void RuntimeContext::addBinding(BindingEntry binding)
+{
+    if (auto widget = m_widgets.value(binding.widgetId))
+        widget->setBindingStatus(HmiWidget::BindingStatus::Waiting);
+    QString error;
+    if (!resolveBindingSource(binding, &error)) {
+        if (!binding.projectPoint.isEmpty())
+            m_data->setProblem(binding.projectPoint, DataQuality::ConfigurationError, error);
+        else if (auto widget = m_widgets.value(binding.widgetId))
+            widget->setBindingProblem(tr("请选择来源连接"), error);
+        return;
+    }
+    if (binding.parseMode == ParseMode::CanSignal) {
+        m_canBindings[binding.canId.key()].append(m_bindings.size());
+    }
+    if (binding.parseMode == ParseMode::DataPoint && binding.typeName == u"NumericDisplay")
+        binding.pointDecimals = dataPointDecimals(findDataPoint(m_projectLogic, binding.key));
+    if (!binding.projectPoint.isEmpty() && binding.usesParsedData()) {
+        m_parsedProjectBindings.append(m_bindings.size());
+    }
+    m_bindings.push_back(std::move(binding));
+}
+
+bool RuntimeContext::resolveBindingSource(BindingEntry &binding, QString *error) const
+{
+    if (binding.parseMode == ParseMode::DataPoint)
+        return true;
+    const auto purpose = binding.projectPoint.isEmpty() ? RoutePurpose::Binding : RoutePurpose::DataPoint;
+    const auto route = resolveProjectRoute(m_connectionCards, m_projectParser, bindingRouteTransport(binding.parseMode),
+                                           binding.route(), purpose, error, ModbusParserChoice::OnConnect);
+    if (!route)
+        return false;
+    binding.sourceCardId = route->connectionId;
+    binding.sourceEndpoint = route->endpoint;
+    return true;
+}
+
+std::optional<QJsonObject> RuntimeContext::pointWriteProperties(const QJsonObject &properties, QString *error) const
+{
+    return pointWriteProperties(properties, u"PushButton", error);
+}
+
+std::function<void(const QJsonObject &, const QString &)> RuntimeContext::receivePointAction()
+{
+    if (!isSignalConnected(QMetaMethod::fromSignal(&RuntimeContext::receivePointRequested)))
+        return {};
+    return [context = QPointer<RuntimeContext>(this)](const QJsonObject &binding, const QString &name) {
+        if (context)
+            emit context->receivePointRequested(binding, name);
+    };
+}
+
+std::optional<QJsonObject> RuntimeContext::pointWriteProperties(const QJsonObject &properties, QStringView widgetType,
+                                                              QString *error) const
+{
+    auto resolved = resolvePointWrite(properties, m_projectLogic, m_connectionCards, m_projectParser, error, widgetType,
+                                      ModbusParserChoice::OnConnect);
+    const auto point = properties.value(ModbusWritePoint).toString();
+    if (!resolved || point.isEmpty() || properties.value(QStringLiteral("commandMode")).toString() != ParseMode::Modbus)
+        return resolved;
+
+    const DataRoute route{resolved->value(QStringLiteral("commandTargetId")).toString(),
+                          resolved->value(QStringLiteral("commandEndpoint")).toString()};
+    const auto links = m_hub->connectedLinks(route);
+    const auto sample = m_data->sample(point);
+    const auto link = std::find_if(links.cbegin(), links.cend(), [&](const Link *candidate) {
+        return candidate->parsesModbus() &&
+               (route.endpoint.isEmpty() || candidate->canSendTo(route.endpoint) ||
+                candidate->ownsStream(sample.source.stream, sample.source.endpoint));
+    });
+    if (link == links.cend())
+        return resolved;
+    const Link *active = *link;
+    if (!active->hasPeerStreams()) {
+        const auto device = active->deviceIdentity();
+        if (!device.isEmpty() && !sample.source.device.isEmpty() && device != sample.source.device) {
+            if (error)
+                *error = tr("数据点 %1 · 当前连接的设备不是原来源 %2").arg(point, sample.source.device);
+            return std::nullopt;
+        }
+        return resolved;
+    }
+    if (!route.endpoint.isEmpty() && active->canSendTo(route.endpoint))
+        return resolved;
+
+    if (sample.quality == DataQuality::Current && !sample.source.endpoint.isEmpty() && route.accepts(sample.source) &&
+        active->ownsStream(sample.source.stream, sample.source.endpoint)) {
+        resolved->insert(QStringLiteral("commandEndpoint"), sample.source.endpoint);
+        return resolved;
+    }
+    if (error)
+        *error = tr("数据点 %1 · 请先收到所选设备的有效反馈，或为数据点指定子通道").arg(point);
+    return std::nullopt;
+}
+
+bool RuntimeContext::acceptsMessage(const BindingEntry &binding, const Message &message, const DataSource &source) const
+{
+    if (!binding.usesParsedData() || !binding.route().accepts(source))
+        return false;
+    if (binding.parseMode != ParseMode::Modbus)
+        return true;
+    if (source.slaveData)
+        return true;
+    if (!source.modbus)
+        return false;
+    if (binding.mbSlaveFilter >= 0)
+        return true; // BindingEntry applies the explicit unit filter.
+    auto *link = m_hub->sourceLink(source);
+    return link && message.value(QStringLiteral("slave")).toInt() == m_poller->settings(link).fallbackSlave;
+}
+
+void RuntimeContext::configureData(const Project &project)
+{
+    m_projectBaseDir = project.assetBaseDir();
+    const QString path = QFileInfo(project.filePath).canonicalFilePath();
+    m_projectPreferencesGroup.clear();
+    if (!path.isEmpty()) {
+        const auto hash = QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Sha256).toHex();
+        m_projectPreferencesGroup = QStringLiteral("runtimeProjects/") + QString::fromLatin1(hash);
+    }
+    m_connectionCards = {};
+    m_projectLogic = project.logic;
+    m_frameTemplates = project.frameTemplates;
+    m_projectParser = project.parserType();
+    visitWidgets(project.widgets, [this](const QJsonObject &widget) {
+        if (isConnectionCard(widget.value(QStringLiteral("type")).toString()))
+            m_connectionCards.append(widget);
+        return true;
+    });
+    const QString key = project.logic.value(QStringLiteral("id"))
+                            .toString(project.filePath.isEmpty() ? project.appName : project.filePath);
+    const QString history =
+        project.logic.value(QStringLiteral("alarms")).toArray().isEmpty()
+            ? QString()
+            : QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + QStringLiteral("/alarms/") +
+                  QString::fromLatin1(QCryptographicHash::hash(key.toUtf8(), QCryptographicHash::Sha256).toHex()) +
+                  QStringLiteral(".json");
+    m_data->configure(project.logic, history);
+    m_automation->configure(project);
+    m_alarmSound->setProperty("enabled", project.logic.value(QStringLiteral("soundEnabled")).toBool());
+    for (const auto &p : project.logic.value(QStringLiteral("points")).toArray()) {
+        const auto point = p.toObject();
+        if (!isDeviceDataPoint(point))
+            continue;
+        const QString name = point.value(QStringLiteral("name")).toString();
+        if (auto binding =
+                BindingEntry::fromWidget({{QStringLiteral("type"), QStringLiteral("NumericDisplay")},
+                                          {QStringLiteral("binding"), point.value(QStringLiteral("binding"))}})) {
+            binding->projectPoint = name;
+            addBinding(*binding);
+        }
+    }
+}
+
+void RuntimeContext::clear()
+{
+    m_projectBaseDir.clear();
+    m_automation->configure({});
+    m_writeDrainTimer->stop();
+    m_pendingLinks.clear();
+    m_pendingS7Sessions.clear();
+    clearReplyWaits();
+    m_periodic->stopAll();
+    m_data->configure({});
+    m_alarmSound->stop();
+    m_widgets.clear();
+    m_projectPreferencesGroup.clear();
+    m_connectionCards = {};
+    m_projectLogic = {};
+    m_frameTemplates = {};
+    m_widgetSamples.clear();
+    m_bindings.clear();
+    m_canBindings.clear();
+    m_parsedProjectBindings.clear();
+    m_curveNeeds.clear();
+    m_s7Curves.clear();
+    m_s7->clear();
+    m_poller->reset();
+}
+
+QList<ModbusNeed> RuntimeContext::modbusNeeds() const
+{
+    QList<ModbusNeed> needs;
+    for (const BindingEntry &binding : m_bindings) {
+        if (auto need = modbusNeed(binding)) {
+            const QPointer<HmiWidget> widget = m_widgets.value(binding.widgetId);
+            need->visible = !binding.projectPoint.isEmpty() || (widget && widget->isVisible());
+            needs.append(*need);
+        }
+    }
+    for (const auto &[chart, curves] : m_curveNeeds) {
+        QString id;
+        for (auto it = m_widgets.constBegin(); it != m_widgets.constEnd(); ++it) {
+            if (it.value().data() == chart) {
+                id = it.key();
+            }
+        }
+        for (ModbusNeed need : curves) {
+            need.widgetId = id;
+            need.visible = true; // a curve keeps recording while it is out of sight
+            needs.append(need);
+        }
+    }
+    return needs;
+}
+
+void RuntimeContext::modbusReadFailed(const Link &link, const QString &endpoint, const ModbusBlock &block,
+                                      int fallbackSlave)
+{
+    for (const auto &binding : m_bindings) {
+        if (binding.parseMode != ParseMode::Modbus)
+            continue;
+        if (!binding.projectPoint.isEmpty()) {
+            const auto source = m_data->sample(binding.projectPoint).source;
+            if (matchesModbusRead(binding, source, link, endpoint, block, fallbackSlave))
+                m_data->markOld(binding.projectPoint, source.stream);
+        } else if (auto sample = m_widgetSamples.find(binding.widgetId); sample != m_widgetSamples.end()) {
+            const auto source = sample->sample().source;
+            if (matchesModbusRead(binding, source, link, endpoint, block, fallbackSlave) && sample->markOld(source.stream))
+                applyWidgetSample(binding, sample->sample());
+        }
+    }
+    m_data->evaluate();
+    emit modbusReadUnavailable(link, endpoint, block, fallbackSlave);
+}
+
+bool RuntimeContext::matchesModbusRead(const BindingEntry &binding, const DataSource &source, const Link &link,
+                                      const QString &endpoint, const ModbusBlock &block, int fallbackSlave)
+{
+    if (!source.stream || source.connectionId != link.connectionId() || !link.ownsStream(source.stream, endpoint))
+        return false;
+    const auto need = modbusNeed(binding);
+    return need && (need->slave > 0 ? need->slave : fallbackSlave) == block.slave &&
+           modbusReadFunction(need->table) == block.fc && (binding.mbFcFilter < 0 || binding.mbFcFilter == block.fc) &&
+           need->address >= block.start && need->address + need->count <= block.start + block.count;
+}
+
+void RuntimeContext::setCurveNeeds(const QObject *chart, const QList<ModbusNeed> &needs)
+{
+    for (qsizetype i = 0; i < m_curveNeeds.size(); ++i) {
+        if (m_curveNeeds.at(i).first == chart) {
+            m_curveNeeds.removeAt(i);
+            break;
+        }
+    }
+    if (!needs.isEmpty()) {
+        m_curveNeeds.append({chart, needs});
+    }
+}
+
+void RuntimeContext::setS7CurveNeeds(const QObject *chart, const QList<S7::Need> &needs)
+{
+    if(needs.isEmpty())m_s7Curves.remove(chart);else m_s7Curves.insert(chart,needs);
+}
+
+void RuntimeContext::setActive(bool active)
+{
+    if (!active) {
+        const QScopedValueRollback<bool> tracking(m_stoppingAutomation, true);
+        m_automation->stop();
+    }
+    m_active = active;
+    if (active && m_alarmSound->property("enabled").toBool())
+        m_alarmSound->start();
+    else
+        m_alarmSound->stop();
+    if (!active) {
+        clearReplyWaits();
+        m_periodic->stopAll();
+        if (m_sendConfirmation) {
+            m_sendConfirmation->hide();
+            m_sendConfirmation->deleteLater();
+            m_sendConfirmation.clear();
+        }
+        m_widgetSamples.clear();
+        m_data->clearValues();
+        m_data->flushHistory();
+    } else
+        m_data->evaluate();
+    emit activeChanged(active);
+    if (!active) {
+        for (BindingEntry &binding : m_bindings) {
+            binding.resetStream();
+        }
+    }
+    m_poller->setActive(active);
+    if(active)m_s7Timer->start();else {m_s7Timer->stop();m_s7->setNeeds({});}
+    if (active) {
+        m_hub->deliverSlaveStart(); // the bound controls start from the slaves' tables
+        m_automation->start();
+    }
+}
+
+std::optional<DataRoute> RuntimeContext::resolveCommandRoute(const EncodedCommand &original, QString *error) const
+{
+    using Kind = EncodedCommand::Kind;
+    const auto kind = original.kind;
+    const auto ambiguous = [error](const QString &reason) -> std::optional<DataRoute> {
+        if (error)
+            *error = reason;
+        return std::nullopt;
+    };
+    const auto cards = kind == Kind::Modbus ? activeModbusCards() : m_connectionCards;
+    const auto configured = resolveProjectRoute(cards, m_projectParser, CommandEncoder::sendRouteFilter(original), original.route,
+                                                RoutePurpose::Send, error);
+    if (!configured || configured->isBroadcast())
+        return configured;
+    auto route = *configured;
+    auto command = original;
+    command.route = route;
+    const auto targets = commandTargets(command);
+    if (kind == Kind::Modbus && !route.connectionId.isEmpty() && targets.links.isEmpty() &&
+        CommandEncoder::modbusFunctionSpec(command.modbus.func).argument == CommandEncoder::ModbusArgument::ReadCount &&
+        !m_hub->modbusSlaves(route).isEmpty())
+        return ambiguous(tr("本机 Modbus 从站表仅接受写入命令，可直接绑定寄存器取值"));
+    QSet<Link *> links;
+    for (const auto &target : targets.links)
+        links.insert(target.link.data());
+    if (route.connectionId.isEmpty()) {
+        if (links.size() + targets.slaves.size() > 1)
+            return ambiguous(tr("有多个匹配的发送连接，请选择目标连接或明确启用广播"));
+        if (links.size() == 1)
+            route.connectionId = (*links.cbegin())->connectionId();
+    }
+    if (route.endpoint.isEmpty() && links.size() == 1 && targets.links.size() > 1)
+        return ambiguous(tr("当前连接有多个子通道，请选择发送子通道"));
+    return route;
+}
+
+QJsonArray RuntimeContext::activeModbusCards() const
+{
+    auto cards = m_connectionCards;
+    for (auto *link : m_hub->connectedLinks()) {
+        for (qsizetype index = 0; index < cards.size(); ++index) {
+            auto card = cards.at(index).toObject();
+            if (card.value(QStringLiteral("id")).toString() != link->connectionId())
+                continue;
+            auto props = card.value(QStringLiteral("properties")).toObject();
+            props.insert(QStringLiteral("defaultParser"), link->parserType());
+            props.remove(FrameTemplates::ReceiveId);
+            props.remove(FrameTemplates::ReceiveIds);
+            if (!link->answersModbus())
+                props.remove(QStringLiteral("modbusRole"));
+            card.insert(QStringLiteral("properties"), props);
+            cards[index] = card;
+            break;
+        }
+    }
+    return cards;
+}
+
+RuntimeContext::CommandTargets RuntimeContext::commandTargets(const EncodedCommand &command) const
+{
+    CommandTargets targets;
+    targets.links = m_hub->sendTargets(command);
+    if (command.kind == EncodedCommand::Kind::Modbus)
+        targets.links.removeIf([](const SendTarget &target) { return !target.link->parsesModbus(); });
+    if (command.kind == EncodedCommand::Kind::S7)
+        targets.s7Session = m_s7->sendSession(command.route.connectionId);
+    if (command.kind == EncodedCommand::Kind::Modbus) {
+        for (auto *slave : m_hub->modbusSlaves(command.route))
+            if (slave->acceptsCommand(command.modbus))
+                targets.slaves.append(slave);
+    }
+    return targets;
+}
+
+QStringList RuntimeContext::commandTargetLabels(const EncodedCommand &command, const CommandTargets &targets) const
+{
+    QStringList names;
+    for (const auto &target : targets.links)
+        names.append(target.label());
+    for (const auto &slave : targets.slaves) {
+        const auto id = m_hub->modbusSlaveSource(slave).connectionId;
+        const auto label = tr("本地 Modbus 从站 %1").arg(command.modbus.slave);
+        names.append(id.isEmpty() ? label : id + QStringLiteral(" · ") + label);
+    }
+    if (targets.s7Session)
+        names.append(command.route.connectionId);
+    return names;
+}
+
+QString RuntimeContext::commandTargetText(EncodedCommand::Kind kind, const DataRoute &route) const
+{
+    EncodedCommand command;
+    command.kind = kind;
+    command.route = route;
+    QString error;
+    const auto resolved = resolveCommandRoute(command, &error);
+    if (!resolved)
+        return error;
+    command.route = *resolved;
+    const auto names = commandTargetLabels(command, commandTargets(command));
+    if (!names.isEmpty())
+        return tr("目标连接 %1").arg(names.join(QStringLiteral(", ")));
+    if (!resolved->connectionId.isEmpty() && !resolved->isBroadcast())
+        return tr("目标 %1 · 未连接").arg(resolved->connectionId +
+            (resolved->endpoint.isEmpty() ? QString() : QStringLiteral(" / ") + resolved->endpoint));
+    return tr("没有可发送的目标连接");
+}
+
+void RuntimeContext::requestSend(HmiWidget *sender, const CommandResult &result, bool confirm, bool showDetails,
+                                 const QString &mode, std::function<void()> onSent, int intervalMs,
+                                 CommandReader readInputs)
+{
+    const bool periodic = intervalMs > 0;
+    const bool waitsReply = sender && intervalMs == 0 && CommandEncoder::waitsForReply(sender->properties());
+    if (m_sendConfirmation || (periodic && (!m_active || sender->isPeriodicSending())))
+        return;
+    if ((!confirm && !periodic && !waitsReply) || !result.command) {
+        if (send(result) && onSent)
+            onSent();
+        return;
+    }
+
+    auto command = *result.command;
+    QString error;
+    std::optional<CommandEncoder::ReplyExpectation> expectation;
+    if (waitsReply) {
+        expectation = CommandEncoder::replyExpectation(sender->properties(), &error);
+        if (!expectation) {
+            notify(tr("提示"), error, NotifyType::Error);
+            return;
+        }
+        if (command.kind == EncodedCommand::Kind::Can)
+            command.can.cycleMs = 0; // A reply wait owns one transmission, even for a cyclic DBC message.
+    }
+    const auto target = resolveCommandRoute(command, &error);
+    if (!target) {
+        notify(tr("提示"), error, NotifyType::Warning);
+        return;
+    }
+    if (expectation && target->isBroadcast()) {
+        notify(tr("提示"), tr("等待设备回复不支持广播发送，请选择具体连接"), NotifyType::Warning);
+        return;
+    }
+    command.route = *target;
+    const auto targets = commandTargets(command);
+    if (periodic ? targets.links.isEmpty() : targets.size() == 0) {
+        if (expectation && !confirm)
+            sendResolved(command, targets);
+        else
+            notify(tr("提示"), tr("没有可发送的目标连接"), NotifyType::Warning);
+        return;
+    }
+    if (confirm && expectation && !replyChannelsAvailable(targets.links))
+        return;
+
+    const bool followsInputs = periodic && bool(readInputs);
+    auto dispatch = [this, source = QPointer<HmiWidget>(sender), command, targets, mode, intervalMs, expectation,
+                     readInputs = std::move(readInputs), onSent = std::move(onSent)] {
+        if (!source || source->context() != this)
+            return;
+        if (intervalMs > 0) {
+            if (!m_active)
+                return;
+            const auto id = source->property("fhmiWidgetId").toString();
+            const auto caption = (source->typeName() == QLatin1String("PushButton") ? source->text("text")
+                                                                                  : source->text("title")).trimmed();
+            QString error;
+            if (!m_periodic->start(id, caption.isEmpty() ? id : caption, command, mode, targets.links, intervalMs,
+                                   [this, source, onSent] {
+                                       if (source && source->context() == this && onSent)
+                                           onSent();
+                                   }, &error, readInputs) && !error.isEmpty())
+                notify(tr("周期发送"), error, NotifyType::Warning);
+            return;
+        }
+        if (!(commandTargets(command) == targets)) {
+            notify(tr("提示"), tr("发送目标已变化，请重新下发"), NotifyType::Warning);
+            return;
+        }
+        if (command.kind == EncodedCommand::Kind::Modbus &&
+            !source->properties().value(ModbusWritePoint).toString().isEmpty()) {
+            QString problem;
+            const auto point = pointWriteProperties(source->properties(), source->typeName(), &problem);
+            if (!point || point->value(QStringLiteral("commandTargetId")).toString() != command.route.connectionId ||
+                point->value(QStringLiteral("commandEndpoint")).toString() != command.route.endpoint) {
+                notify(tr("提示"), problem.isEmpty() ? tr("发送目标已变化，请重新下发") : problem, NotifyType::Warning);
+                return;
+            }
+        }
+        const bool sent = expectation ? sendAwaitingReply(command, targets, *expectation)
+                                      : sendResolved(command, targets);
+        if (sent && source && source->context() == this && onSent)
+            onSent();
+    };
+    if (!confirm) {
+        dispatch();
+        return;
+    }
+
+    auto *dialog = new AppDialog(tr("确认下发"), commandDialogHost(sender));
+    dialog->setObjectName(QStringLiteral("sendConfirmationDialog"));
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    const bool hasInputValues = !command.inputValues.isEmpty();
+    const QSize panelSize = showDetails ? QSize(520, 440) : hasInputValues ? QSize(480, 350) : QSize(460, 275);
+    dialog->setPreferredSize(panelSize);
+    auto *question = new FluentQt::BodyLabel(periodic ? tr("确定每 %1 ms 发送一次吗？").arg(intervalMs)
+                                                     : tr("确定发送这条命令吗？"), dialog->widget());
+    if (followsInputs)
+        question->setText(question->text() + u'\n' + tr("确认后发送首轮，后续每轮读取当时的输入值。"));
+    question->setWordWrap(true);
+    dialog->viewLayout()->addWidget(question);
+    if (!showDetails) {
+        auto *summary = new FluentQt::BodyLabel(
+            tr("发送目标 %1\n操作 %2").arg(commandTargetLabels(command, targets).join(u'\n'), commandSummary(command, mode)),
+            dialog->widget());
+        summary->setTextFormat(Qt::PlainText);
+        summary->setWordWrap(true);
+        summary->setObjectName(QStringLiteral("sendConfirmationSummary"));
+        dialog->viewLayout()->addWidget(summary);
+    }
+    if (showDetails || hasInputValues) {
+        auto *details = new FluentQt::PlainTextEdit(dialog->widget());
+        details->setObjectName(QStringLiteral("sendConfirmationDetails"));
+        details->setAccessibleName(tr("下发详情"));
+        details->setReadOnly(true);
+        details->setTabChangesFocus(true);
+        details->setPlainText(showDetails ? commandDetails(command, mode, commandTargetLabels(command, targets),
+                                                        targets.links, periodic)
+                                        : CommandEncoder::inputValuesText(command));
+        dialog->viewLayout()->addWidget(details, 1);
+    }
+    dialog->yesButton()->setText(tr("确认发送"));
+    dialog->yesButton()->setDefault(false);
+    dialog->cancelButton()->setAutoDefault(true);
+    dialog->cancelButton()->setDefault(true);
+
+    m_sendConfirmation = dialog;
+    connect(dialog, &QDialog::finished, this,
+            [this, dialog, dispatch = std::move(dispatch)](int choice) {
+                if (m_sendConfirmation != dialog)
+                    return;
+                m_sendConfirmation.clear();
+                if (choice == QDialog::Accepted)
+                    dispatch();
+            });
+    dialog->open();
+    dialog->cancelButton()->setFocus(Qt::OtherFocusReason);
+}
+
+RuntimeContext::ReplyChannel RuntimeContext::replyChannel(const SendTarget &target)
+{
+    const bool addressed = target.link->isCan() || target.link->addressedModbusReplies();
+    return {target.link.data(), addressed ? target.endpoint : QString()};
+}
+
+bool RuntimeContext::replyChannelsAvailable(const QList<SendTarget> &targets)
+{
+    pruneReplyWaits();
+    for (const auto &target : targets) {
+        if (m_replyWaits.contains(replyChannel(target))) {
+            notify(tr("提示"), tr("正在等待设备回复，请稍候"), NotifyType::Warning);
+            return false;
+        }
+    }
+    return true;
+}
+
+bool RuntimeContext::sendAwaitingReply(const EncodedCommand &command, const CommandTargets &targets,
+                                      const CommandEncoder::ReplyExpectation &expectation)
+{
+    if (!replyChannelsAvailable(targets.links))
+        return false;
+
+    // A link can deliver bytes inside its write. Keep the match, but report it only after the write succeeds.
+    QList<QPair<ReplyChannel, QPointer<QTimer>>> armed;
+    for (const auto &target : targets.links) {
+        const auto channel = replyChannel(target);
+        if (m_replyWaits.contains(channel))
+            continue;
+        auto *timer = new QTimer(this);
+        timer->setSingleShot(true);
+        timer->setTimerType(Qt::PreciseTimer);
+        ReplyWait reply;
+        reply.target = target;
+        reply.commandEncoding = command.textEncoding;
+        reply.expectation = expectation;
+        reply.timer = timer;
+        if (command.kind == EncodedCommand::Kind::CanFrame) {
+            reply.sentCanId = CanId{command.frame.id, command.frame.extended};
+        } else if (command.kind == EncodedCommand::Kind::Can) {
+            const auto *can = qobject_cast<CanLink *>(target.link.data());
+            const auto set = can ? can->signalSet() : nullptr;
+            if (const auto resolved = set ? set->target(command.can.target) : std::nullopt)
+                reply.sentCanId = resolved->id;
+            else
+                reply.sentCanId = Can::parseId(command.can.target);
+        }
+        m_replyWaits.insert(channel, std::move(reply));
+        armed.append({channel, QPointer(timer)});
+        connect(timer, &QTimer::timeout, this, [this, channel, timer] {
+            const auto wait = m_replyWaits.find(channel);
+            if (wait == m_replyWaits.end() || wait->timer != timer)
+                return;
+            const bool current = wait->target.isCurrent();
+            removeReplyWait(wait);
+            if (current)
+                notify(tr("提示"), tr("设备无响应"), NotifyType::Warning);
+        });
+    }
+
+    const bool sent = sendResolved(command, targets);
+    for (const auto &[channel, timer] : armed) {
+        const auto wait = m_replyWaits.find(channel);
+        if (wait == m_replyWaits.end() || wait->timer != timer)
+            continue;
+        if (!sent || !wait->target.isCurrent())
+            removeReplyWait(wait);
+        else if (wait->match == CommandEncoder::ReplyMatch::Pending)
+            timer->start(wait->udsExtended ? std::max(wait->expectation.timeoutMs, 5000) : wait->expectation.timeoutMs);
+        else
+            finishReplyWait(wait);
+    }
+    return sent;
+}
+
+void RuntimeContext::onReplyBytes(const QByteArray &bytes, const DataSource &source)
+{
+    if (m_replyWaits.isEmpty() || bytes.isEmpty())
+        return;
+    auto *link = m_hub->sourceLink(source);
+    if (!link)
+        return;
+    auto wait = m_replyWaits.find({link, source.endpoint});
+    if (wait == m_replyWaits.end() && !source.endpoint.isEmpty())
+        wait = m_replyWaits.find({link, {}});
+    if (wait == m_replyWaits.end() || wait->expectation.canMode || !wait->target.isCurrent() ||
+        wait->match != CommandEncoder::ReplyMatch::Pending)
+        return;
+
+    wait->buffer += bytes;
+    if (wait->buffer.size() > 65536)
+        wait->buffer = wait->buffer.right(32768);
+    const auto &encoding = !wait->commandEncoding.isEmpty() && link->parserType() != QLatin1String("line")
+        ? wait->commandEncoding : source.encoding;
+    wait->match = wait->expectation.match(wait->buffer, encoding);
+    if (wait->match != CommandEncoder::ReplyMatch::Pending && wait->timer->isActive())
+        finishReplyWait(wait);
+}
+
+void RuntimeContext::onReplyCanFrame(const CanFrame &frame, const DataSource &source)
+{
+    if (m_replyWaits.isEmpty() || frame.rtr || frame.error)
+        return;
+    auto *link = qobject_cast<CanLink *>(m_hub->sourceLink(source));
+    if (!link || link->isTransportWireFrame(frame))
+        return;
+    auto wait = m_replyWaits.find({link, source.endpoint});
+    if (wait == m_replyWaits.end() || !wait->expectation.canMode || !wait->target.isCurrent() ||
+        wait->match != CommandEncoder::ReplyMatch::Pending)
+        return;
+
+    const CanId id{frame.id, frame.extended};
+    if (const auto &expected = wait->expectation.replyCanId) {
+        const bool matchesJ1939 = frame.tpPackets && link->settings().isJ1939Tp() &&
+            id.extended && expected->extended && J1939::nonPriorityKey(id.id) == J1939::nonPriorityKey(expected->id);
+        if (id != *expected && !matchesJ1939)
+            return;
+    } else if (wait->sentCanId) {
+        // A functional pairing may cover a range of IDs. Match it without expanding the range.
+        const auto pairMatch = link->matchesIsoTpReplyId(*wait->sentCanId, id);
+        const auto channel = link->settings().channel.trimmed();
+        const bool loopbackEcho = link->settings().adapter == CanAdapter::Virtual && id == *wait->sentCanId &&
+                                  (channel.isEmpty() || channel.compare(QLatin1String("loopback"), Qt::CaseInsensitive) == 0);
+        if (!pairMatch.value_or(!loopbackEcho))
+            return;
+    }
+
+    bool pending78 = false;
+    wait->match = wait->expectation.matchCanPayload(frame.data, &pending78);
+    if (pending78) {
+        wait->udsExtended = true;
+        if (wait->timer->isActive())
+            wait->timer->start(std::max(wait->expectation.timeoutMs, 5000));
+    } else if (wait->match != CommandEncoder::ReplyMatch::Pending && wait->timer->isActive()) {
+        finishReplyWait(wait);
+    }
+}
+
+void RuntimeContext::finishReplyWait(ReplyWaits::iterator wait)
+{
+    const bool success = wait->match == CommandEncoder::ReplyMatch::Success;
+    const QString text = success ? wait->expectation.successText : wait->expectation.failureText;
+    removeReplyWait(wait);
+    notify(tr("提示"), text, success ? NotifyType::Success : NotifyType::Error);
+}
+
+RuntimeContext::ReplyWaits::iterator RuntimeContext::removeReplyWait(ReplyWaits::iterator wait)
+{
+    wait->timer->stop();
+    wait->timer->deleteLater();
+    return m_replyWaits.erase(wait);
+}
+
+void RuntimeContext::pruneReplyWaits(Link *closedLink, const QString &endpoint)
+{
+    if (m_replyWaits.isEmpty())
+        return;
+    const auto links = m_hub->connectedLinks();
+    for (auto wait = m_replyWaits.begin(); wait != m_replyWaits.end();) {
+        const auto &[link, waitEndpoint] = wait.key();
+        const bool streamClosed = link == closedLink && (waitEndpoint.isEmpty() || waitEndpoint == endpoint);
+        if (streamClosed || !wait->target.isCurrent() || !links.contains(link))
+            wait = removeReplyWait(wait);
+        else
+            ++wait;
+    }
+}
+
+void RuntimeContext::clearReplyWaits()
+{
+    while (!m_replyWaits.isEmpty())
+        removeReplyWait(m_replyWaits.begin());
+}
+
+bool RuntimeContext::send(const CommandResult &result, QList<QByteArray> *sent)
+{
+    return dispatch(result, sent, m_stoppingAutomation);
+}
+
+void RuntimeContext::sendMomentaryRelease(const CommandResult &release)
+{
+    dispatch(release, nullptr, true);
+}
+
+bool RuntimeContext::dispatch(const CommandResult &result, QList<QByteArray> *sent, bool trackPendingWrite)
+{
+    if (!result.command) {
+        if (!result.error.isEmpty())
+            notify(tr("提示"), result.error, NotifyType::Error);
+        return false;
+    }
+    auto command = *result.command;
+    QString error;
+    const auto target = resolveCommandRoute(command, &error);
+    if (!target) {
+        notify(tr("提示"), error, NotifyType::Warning);
+        return false;
+    }
+    command.route = *target;
+    const auto targets = commandTargets(command);
+    if (trackPendingWrite) {
+        for (const auto &link : targets.links)
+            if (!m_pendingLinks.contains(link))
+                m_pendingLinks.append(link);
+        if (targets.s7Session)
+            m_pendingS7Sessions.insert(target->connectionId, targets.s7Session);
+    }
+    const bool accepted = sendResolved(command, targets, sent);
+    if (trackPendingWrite && hasPendingWrites() && !m_writeDrainTimer->isActive())
+        m_writeDrainTimer->start();
+    return accepted;
+}
+
+bool RuntimeContext::hasPendingWrites()
+{
+    m_pendingLinks.removeIf([](const SendTarget &target) {
+        if (!target.isCurrent())
+            return true;
+        return !target.link->hasPendingWrite(target.endpoint) &&
+               !(target.link->parsesModbus() && target.link->modbusMaster(target.endpoint)->hasUnsentWrite());
+    });
+    m_pendingS7Sessions.removeIf([this](auto entry) { return !m_s7->hasPendingWrites(entry.key(), entry.value()); });
+    return !m_pendingLinks.isEmpty() || !m_pendingS7Sessions.isEmpty();
+}
+
+void RuntimeContext::flushPendingWrites()
+{
+    if (!hasPendingWrites())
+        return;
+    // A final Modbus write can be queued behind a request or waiting for the read half of an FC06 bit write.
+    // Keep the original sessions alive for pending transfers, with a bounded wait on a lost peer.
+    QEventLoop loop;
+    connect(m_writeDrainTimer, &QTimer::timeout, &loop, [this, &loop] {
+        if (!m_writeDrainTimer->isActive())
+            loop.quit();
+    });
+    m_writeDrainTimer->start();
+    QTimer::singleShot(3000, &loop, &QEventLoop::quit);
+    loop.exec(QEventLoop::ExcludeUserInputEvents);
+    if (hasPendingWrites())
+        notify(tr("提示"), tr("停止运行时仍有写入命令待发送，请检查设备状态"), NotifyType::Warning);
+}
+
+bool RuntimeContext::sendResolved(const EncodedCommand &command, const CommandTargets &targets,
+                                  QList<QByteArray> *sent)
+{
+    QString error;
+    if (command.kind == EncodedCommand::Kind::S7) {
+        auto write = command.s7;
+        write.targetId = command.route.connectionId;
+        if (!m_s7->write(write, &error)) {
+            notify(tr("S7 写入"), error, NotifyType::Warning);
+            return false;
+        }
+        if (sent)
+            sent->append(write.bytes);
+        return true;
+    }
+    int accepted = 0;
+    for (const auto &slave : targets.slaves)
+        if (slave && slave->execute(command.modbus))
+            ++accepted;
+
+    accepted += m_hub->send(command, targets.links, sent, &error);
+    if (accepted == 0) {
+        const auto message = !error.isEmpty() ? error : m_hub->isConnected() ? tr("没有链路接收该命令")
+                                                                         : tr("未连接，命令未发送");
+        notify(tr("提示"), message, error.isEmpty() ? NotifyType::Warning : NotifyType::Error);
+        return false;
+    }
+    if (accepted != targets.size()) {
+        auto message = tr("仅 %1/%2 个发送目标已提交").arg(accepted).arg(targets.size());
+        if (!error.isEmpty())
+            message += u'\n' + error;
+        notify(tr("提示"), message, NotifyType::Warning);
+        return false;
+    }
+    return true;
+}
+
+void RuntimeContext::writeModbusSlaves(const HmiWidget *widget, double value, bool sendsCommand)
+{
+    if (sendsCommand)
+        return;
+    const QString id = widget->property("fhmiWidgetId").toString();
+    if (id.isEmpty())
+        return;
+    for (const BindingEntry &binding : m_bindings) {
+        if (binding.widgetId != id || binding.parseMode != ParseMode::Modbus || binding.mbAccess == u"R" ||
+            !binding.expression.trimmed().isEmpty())
+            continue;
+        const QString table = ModbusArea::prefix(binding.mbArea);
+        if (table.isEmpty())
+            continue;
+        const auto route = binding.route();
+        const auto slaves = m_hub->modbusSlaves(route);
+        if (slaves.size() != 1)
+            continue;
+        ModbusSlave *slave = slaves.first();
+        if (binding.mbSlaveFilter < 0 || slave->settings().slave == binding.mbSlaveFilter) {
+            if ((table == QLatin1String("hr") || table == QLatin1String("ir")) &&
+                binding.mbBit >= 0 && binding.mbBit <= 15) {
+                slave->writeBit(table, binding.mbRegIndex, binding.mbBit,
+                                value != 0 ? ModbusBitAction::Set : ModbusBitAction::Clear);
+            } else if ((table == u"hr" || table == u"ir") && (binding.mbScale != 1.0 || binding.mbOffset != 0.0)) {
+                QString error;
+                const auto words = CommandEncoder::modbusRegisters(QString::number(value, 'g', 17), binding.mbDataType,
+                    binding.mbRegOrder, &error, binding.mbScale, binding.mbOffset);
+                if (words)
+                    slave->write(table, binding.mbRegIndex, *words);
+                else
+                    notify(tr("提示"), error, NotifyType::Warning);
+            } else {
+                slave->writeValue(table, binding.mbRegIndex, value, binding.mbDataType, binding.mbRegOrder);
+            }
+        }
+    }
+}
+
+void RuntimeContext::notify(const QString &title, const QString &content, const QString &type, int durationMs)
+{
+    emit notificationRequested(title, content, type, durationMs);
+}
+
+void RuntimeContext::onUnit(const QByteArray &bytes, const Message &message, const DataSource &source)
+{
+    if (!m_active)
+        return;
+    // A frame and its decoded fields are one update, even when points use different binding modes.
+    if (!bytes.isEmpty())
+        applyRaw(bytes, source, message.isEmpty());
+    if (!message.isEmpty()) {
+        applyMessage(message, source);
+        m_data->evaluate();
+    }
+}
+
+void RuntimeContext::applyMessage(const Message &message, const DataSource &source)
+{
+    for (const BindingEntry &binding : m_bindings) {
+        if (!acceptsMessage(binding, message, source) ||
+            (source.canText && !binding.projectPoint.isEmpty())) {
+            continue;
+        }
+        const QVariant value = binding.extractFromParsed(message);
+        const bool special = binding.typeName==QLatin1String("DigitalTimingChart")||binding.typeName==QLatin1String("RotaryEncoder")||binding.typeName==QLatin1String("StatusWordPanel")||binding.typeName==QLatin1String("BmsCellMatrix")||binding.typeName==QLatin1String("DcPowerSupply");
+        bool explicitlyPresent = (special || !binding.projectPoint.isEmpty()) &&
+                                 binding.parseMode == ParseMode::KeyValue && message.contains(binding.key);
+        if ((special || !binding.projectPoint.isEmpty()) && (!value.isValid() || value.isNull()) &&
+            binding.parseMode == ParseMode::JsonPath) {
+            const auto dot=binding.jsonPath.indexOf(QLatin1Char('.'));const auto first=dot<0?binding.jsonPath:binding.jsonPath.left(dot);
+            if(message.contains(first)){if(dot<0)explicitlyPresent=true;else BindingEntry::resolvePath(message.value(first),binding.jsonPath.mid(dot+1),&explicitlyPresent);}
+        }
+        if ((value.isValid() && !value.isNull()) || explicitlyPresent) {
+            push(binding, value, source);
+        }
+    }
+}
+
+void RuntimeContext::applyRaw(const QByteArray &bytes, const DataSource &source, bool evaluateSamples)
+{
+    struct Samples
+    {
+        BindingEntry *binding;
+        QList<QVariant> values;
+    };
+    QMap<QPair<QByteArray, QByteArray>, QList<Samples>> points;
+    for (BindingEntry &binding : m_bindings) {
+        if (!binding.usesRawData() || !binding.route().accepts(source))
+            continue;
+        if (!binding.projectPoint.isEmpty()) {
+            points[{binding.frameHeader, binding.frameTail}].append(
+                {&binding, binding.extractAllFromRaw(bytes, source.stream, true)});
+        } else {
+            for (const auto &value : binding.extractAllFromRaw(bytes, source.stream))
+                push(binding, value, source);
+        }
+    }
+    // Preserve transient alarms when several framed samples arrive in one transport read.
+    for (const auto &group : points) {
+        qsizetype count = 0;
+        for (const auto &samples : group)
+            count = std::max(count, samples.values.size());
+        for (qsizetype i = 0; i < count; ++i) {
+            for (const auto &samples : group)
+                if (i < samples.values.size())
+                    push(*samples.binding, samples.values[i], source);
+            if (evaluateSamples)
+                m_data->evaluate();
+        }
+    }
+}
+
+void RuntimeContext::onCanFrame(const CanFrame &frame, const Message &message, const DataSource &source)
+{
+    if (!m_active)
+        return;
+    // Confirm DBC and bit bindings together so calculations see a complete received frame.
+    for (const auto index : m_parsedProjectBindings) {
+        const auto &binding = m_bindings[index];
+        if (!acceptsMessage(binding, message, source))
+            continue;
+        const auto value = binding.extractFromParsed(message);
+        if (value.isValid())
+            push(binding, value, source);
+    }
+    const auto applyBitBindings = [&](const CanId &id) {
+        const auto it = m_canBindings.constFind(id.key());
+        if (it == m_canBindings.constEnd())
+            return;
+        for (const size_t index : *it) {
+            const auto &binding = m_bindings[index];
+            if (!binding.route().accepts(source) || !binding.matchesCanPrefix(frame))
+                continue;
+            const auto value = binding.extractFromCan(frame);
+            if (value.isValid() || (!binding.projectPoint.isEmpty() && !frame.rtr && !frame.error))
+                push(binding, value, source);
+        }
+    };
+    applyBitBindings({frame.id, frame.extended});
+    if (frame.extended && !frame.isoTp && frame.tpPackets > 0) {
+        const quint32 key = J1939::nonPriorityKey(frame.id);
+        for (quint32 priority = 0; priority < 8; ++priority) {
+            const quint32 id = key | (priority << 26);
+            if (id != frame.id)
+                applyBitBindings({id, true});
+        }
+    }
+    if (!message.isEmpty())
+        applyMessage(message, source);
+    m_data->evaluate();
+    onReplyCanFrame(frame, source);
+}
+
+void RuntimeContext::push(const BindingEntry &binding, const QVariant &raw, const DataSource &source)
+{
+    const bool present = raw.isValid() && !raw.isNull();
+    if (!binding.projectPoint.isEmpty()) {
+        const auto value = present ? binding.evaluateStrict(raw) : QVariant();
+        const auto quality = !present ? DataQuality::Invalid
+            : value.isValid() ? DataQuality::Current : DataQuality::ConversionFailed;
+        m_data->setSample(binding.projectPoint, value, source, quality, {},
+                          quality == DataQuality::ConversionFailed ? binding.expression : QString());
+        return;
+    }
+    if (!m_widgets.value(binding.widgetId))
+        return;
+    if (binding.parseMode == ParseMode::DataPoint || binding.parseMode == ParseMode::S7) {
+        if (present)
+            applyWidgetSample(binding, {raw, source, {}, DataQuality::Current, {}});
+        return;
+    }
+    auto &sample = m_widgetSamples[binding.widgetId];
+    sample.update({raw, source, {}, present ? DataQuality::Current : DataQuality::Invalid, {}});
+    applyWidgetSample(binding, sample.sample());
+}
+
+void RuntimeContext::applyWidgetSample(const BindingEntry &binding, const DataPointSample &sample)
+{
+    if (const auto widget = m_widgets.value(binding.widgetId)) {
+        if (sample.quality != DataQuality::Current) {
+            const bool connected = sample.quality == DataQuality::Invalid;
+            widget->setBindingStatus(connected ? HmiWidget::BindingStatus::Live : HmiWidget::BindingStatus::Stale);
+            widget->setBindingProblem(dataQualityText(sample.quality), sample.detail);
+            if (connected)
+                widget->applyBoundValue({}, binding);
+            return;
+        }
+        const auto &raw = sample.value;
+        widget->setBindingStatus(HmiWidget::BindingStatus::Live);
+        const QString type = widget->typeName();
+        const bool structured = (type == QLatin1String("BmsCellMatrix") || type == QLatin1String("DcPowerSupply")) &&
+                                (raw.typeId() == QMetaType::QVariantMap || raw.typeId() == QMetaType::QVariantList);
+        QVariant value = raw;
+        if (!structured && !binding.expression.trimmed().isEmpty()) {
+            value = binding.evaluateStrict(raw);
+            if (!value.isValid()) {
+                widget->setBindingProblem(dataQualityText(DataQuality::ConversionFailed), binding.expression);
+                widget->applyBoundValue({}, binding);
+                return;
+            }
+        }
+        widget->setBindingProblem({});
+        if (type == QLatin1String("BmsCellMatrix") || type == QLatin1String("DcPowerSupply") ||
+            type == QLatin1String("StatusWordPanel") || type == QLatin1String("DigitalTimingChart") ||
+            type == QLatin1String("RotaryEncoder") || type == u"NumericDisplay" ||
+            ((type == u"ProgressBar" || type == u"GaugeMeter") && !widget->prop("colorRanges").toArray().isEmpty())) {
+            widget->applyBoundValue(value, binding);
+        } else if (isIndustrialCategory(widget->meta().category)) {
+            const auto numeric = bindingFloat(value);
+            widget->applyBoundValue(numeric ? QVariant(*numeric) : QVariant(), binding);
+        } else {
+            widget->applyBoundValue(binding.formatValue(value), binding);
+        }
+    }
+}
+
+} // namespace fhmi

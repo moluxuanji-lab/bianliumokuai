@@ -1,0 +1,15 @@
+build/
+.vs/
+.vscode/*
+!.vscode/launch.json
+!.vscode/tasks.json
+CMakeUserPresets.json
+*.user
+*.autosave
+.DS_Store
+*.partial/
+dist/
+
+# Vendored snap7 keeps its upstream build scripts and prebuilt libraries.
+!third_party/snap7/build/
+!third_party/snap7/build/**

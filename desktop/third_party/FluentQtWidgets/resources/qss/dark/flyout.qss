@@ -1,0 +1,30 @@
+QFrame[fqw="Flyout"],
+QFrame[fqw="AcrylicFlyout"] {
+    border: none;
+    background: transparent;
+}
+
+QFrame[fqw="FlyoutView"],
+QFrame[fqw="FlyoutViewBase"] {
+    border: none;
+    background: transparent;
+}
+
+QFrame[fqw="AcrylicFlyoutView"],
+QFrame[fqw="AcrylicFlyoutViewBase"] {
+    border: none;
+    background: transparent;
+}
+
+QLabel#titleLabel {
+    font: 14px --FontFamilies;
+    font-weight: bold;
+    color: white;
+    background-color: transparent;
+}
+
+QLabel#contentLabel {
+    font: 14px --FontFamilies;
+    color: white;
+    background-color: transparent;
+}
