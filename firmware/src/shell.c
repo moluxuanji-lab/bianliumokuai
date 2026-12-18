@@ -10,6 +10,7 @@
 #include <comm/router.h>
 #include <comm/links.h>
 #include <comm/usb_link.h>
+#include <comm/rs485_link.h>
 
 LOG_MODULE_REGISTER(comm_shell, LOG_LEVEL_INF);
 
@@ -17,7 +18,7 @@ static int cmd_version(const struct shell *shell, size_t argc, char **argv)
 {
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
-	shell_print(shell, "bianliu_comm %s; protocol=1; phase=M3", COMM_APP_VERSION);
+	shell_print(shell, "bianliu_comm %s; protocol=1; phase=M4", COMM_APP_VERSION);
 	return 0;
 }
 
@@ -32,7 +33,7 @@ static int cmd_status(const struct shell *shell, size_t argc, char **argv)
 		shell_error(shell, "Router unavailable (%d)", err);
 		return err;
 	}
-	shell_print(shell, "phase=M3 uptime_ms=%lld adapters=eth,can1,can2,can3,usb ingress=%u/%u",
+	shell_print(shell, "phase=M4 uptime_ms=%lld adapters=eth,can1,can2,can3,usb,rs485 ingress=%u/%u",
 		    (long long)k_uptime_get(), snapshot.ingress_pending, COMM_QUEUE_DEPTH);
 	for (enum comm_port i = COMM_PORT_ETH; i < COMM_PORT_COUNT; i++) {
 		shell_print(shell, "%s enabled=%u ready=%u tx_queue=%u/%u", comm_port_name(i),
@@ -105,7 +106,8 @@ SHELL_STATIC_SUBCMD_SET_CREATE(route_commands,
 static int cmd_links(const struct shell *shell, size_t argc, char **argv)
 {
 	const enum comm_port ports[] = {
-		COMM_PORT_ETH, COMM_PORT_CAN1, COMM_PORT_CAN2, COMM_PORT_CAN3, COMM_PORT_USB
+		COMM_PORT_ETH, COMM_PORT_CAN1, COMM_PORT_CAN2, COMM_PORT_CAN3, COMM_PORT_USB,
+		COMM_PORT_RS485
 	};
 
 	ARG_UNUSED(argc);
@@ -197,14 +199,30 @@ static int cmd_can(const struct shell *shell, size_t argc, char **argv)
 	return 0;
 }
 
+static int cmd_rs485(const struct shell *shell, size_t argc, char **argv)
+{
+	struct comm_rs485_status status;
+
+	ARG_UNUSED(argc); ARG_UNUSED(argv);
+	comm_rs485_get_status(&status);
+	shell_print(shell, "RS485 USART1 19200/8N1 board=%u peer=%u DE=PD8 setup_us=%u",
+		    CONFIG_COMM_RS485_BOARD_ADDR, CONFIG_COMM_RS485_PEER_ADDR,
+		    CONFIG_COMM_RS485_DE_SETUP_US);
+	shell_print(shell, "started=%u ready=%u tx_active=%u quarantined=%u "
+		    "ADU_timeout_ms=200 message_timeout_ms=2000",
+		    status.started, status.ready, status.tx_active, status.quarantined);
+	return 0;
+}
+
 SHELL_STATIC_SUBCMD_SET_CREATE(link_commands,
 	SHELL_CMD_ARG(status, NULL, "Show transport configuration and counters", cmd_links, 1, 0),
 	SHELL_CMD_ARG(phy, NULL, "Read PHY ID and native link state", cmd_phy, 1, 0),
 	SHELL_CMD_ARG(can, NULL, "Read native CAN1/2/3 state and error counters", cmd_can, 1, 0),
+	SHELL_CMD_ARG(rs485, NULL, "Show RS485 state and timing configuration", cmd_rs485, 1, 0),
 	SHELL_SUBCMD_SET_END
 );
 SHELL_CMD_ARG_REGISTER(links, &link_commands, "Transport diagnostics", cmd_links, 1, 0);
-SHELL_CMD_ARG_REGISTER(status, NULL, "Show M3 status", cmd_status, 1, 0);
+SHELL_CMD_ARG_REGISTER(status, NULL, "Show M4 status", cmd_status, 1, 0);
 SHELL_CMD_ARG_REGISTER(version, NULL, "Show firmware and protocol version", cmd_version, 1, 0);
 SHELL_CMD_REGISTER(route, &route_commands, "Communication router", NULL);
 

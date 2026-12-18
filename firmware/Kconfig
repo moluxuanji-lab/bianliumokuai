@@ -5,6 +5,26 @@ source "Kconfig.zephyr"
 
 menu "Communication router"
 
+config COMM_M4
+	bool "RS485 transparent RTU adapter"
+	depends on COMM_M1 && SERIAL
+	default n
+
+config COMM_RS485_BOARD_ADDR
+	int "RS485 board destination address"
+	default 2
+	range 1 247
+
+config COMM_RS485_PEER_ADDR
+	int "RS485 peer destination address"
+	default 1
+	range 1 247
+
+config COMM_RS485_DE_SETUP_US
+	int "DE assertion setup delay (verify on hardware)"
+	default 10
+	range 1 1000
+
 config COMM_M3
 	bool "CAN1 and CAN2 adapters alongside CAN3"
 	depends on COMM_M1 && CAN

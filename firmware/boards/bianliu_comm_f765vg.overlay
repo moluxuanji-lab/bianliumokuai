@@ -4,6 +4,7 @@
 		comm-can = &can3;
 		comm-can1 = &can1;
 		comm-can2 = &can2;
+		comm-rs485 = &usart1;
 		eth-phy = &eth_phy;
 	};
 
@@ -41,6 +42,13 @@
 	pinctrl-0 = <&can1_rx_pd0 &can1_tx_pd1>;
 	pinctrl-names = "default";
 	bitrate = <500000>;
+};
+
+&usart1 {
+	status = "okay";
+	pinctrl-0 = <&usart1_tx_pb14 &usart1_rx_pb15>;
+	pinctrl-names = "default";
+	current-speed = <19200>;
 };
 
 &mac {

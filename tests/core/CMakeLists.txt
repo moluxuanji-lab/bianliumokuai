@@ -8,3 +8,5 @@ target_include_directories(app PRIVATE ../../firmware/include)
 target_sources(app PRIVATE ../../firmware/src/message.c ../../firmware/src/router.c src/main.c)
 target_sources(app PRIVATE ../../firmware/src/can_transport.c src/test_can.c)
 target_sources(app PRIVATE ../../firmware/src/stream.c src/test_stream.c)
+target_sources(app PRIVATE ../../firmware/src/rs485_transport.c ../../firmware/src/rtu_framer.c
+  src/test_rs485.c src/test_rtu_framer.c)

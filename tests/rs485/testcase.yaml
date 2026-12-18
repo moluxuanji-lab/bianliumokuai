@@ -1,0 +1,5 @@
+tests:
+  bianliu.rs485.adapter:
+    platform_allow: mps2/an385
+    tags: uart rs485 router
+    harness: ztest

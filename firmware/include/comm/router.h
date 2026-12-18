@@ -8,7 +8,7 @@
 #include <comm/message.h>
 
 #define COMM_QUEUE_DEPTH 16U
-#define COMM_APP_VERSION "0.4.0-m3"
+#define COMM_APP_VERSION "0.5.0-m4"
 
 enum comm_port {
 	COMM_PORT_ETH,

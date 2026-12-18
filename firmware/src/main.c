@@ -5,6 +5,7 @@
 #include <comm/router.h>
 #include <comm/links.h>
 #include <comm/usb_link.h>
+#include <comm/rs485_link.h>
 
 LOG_MODULE_REGISTER(comm_main, LOG_LEVEL_INF);
 
@@ -66,8 +67,15 @@ int main(void)
 			LOG_ERR("USB adapter unavailable (%d)", err);
 		}
 	}
-	LOG_INF("Bianliu %s: M3 adapters initialized; hardware validation pending", COMM_APP_VERSION);
-	LOG_INF("USB VBUS disabled; RS485 DE inactive; D6 indicates degraded mode");
+	if (IS_ENABLED(CONFIG_COMM_M4) && !fault) {
+		int err = comm_rs485_link_start();
+
+		if (err != 0) {
+			LOG_ERR("RS485 adapter unavailable (%d)", err);
+		}
+	}
+	LOG_INF("Bianliu %s: M4 adapters initialized; hardware validation pending", COMM_APP_VERSION);
+	LOG_INF("USB VBUS disabled; RS485 DE defaults inactive; D6 indicates degraded mode");
 	while (true) {
 		if (led_ready) {
 			led_on = !led_on;

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Build M3 outside the read-only Zephyr workspace, preserving M0/M1/M2 outputs."""
+"""Build M4 outside the read-only Zephyr workspace, preserving M0 through M3 outputs."""
 import argparse
 import hashlib
 import json
@@ -18,8 +18,8 @@ ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / "firmware"
 TESTS = ROOT / "tests"
 DOCS = ROOT / "docs"
-BUILD = ROOT / "build" / "m3"
-ARTIFACTS = ROOT / "artifacts" / "m3"
+BUILD = ROOT / "build" / "m4"
+ARTIFACTS = ROOT / "artifacts" / "m4"
 
 
 def run(command, log_name, timeout=600, completion_marker=None):
@@ -113,7 +113,7 @@ def build_firmware(zephyr_base, sdk):
         raise RuntimeError("Cannot parse GNU size output")
     text, data, bss = map(int, numbers.groups())
     report = {
-        "board": "bianliu_comm_f765vg", "version": "0.4.0-m3",
+        "board": "bianliu_comm_f765vg", "version": "0.5.0-m4",
         "flash_binary_bytes": (image / "zephyr.bin").stat().st_size,
         "elf_text_bytes": text, "elf_data_bytes": data, "elf_bss_bytes": bss,
         "static_ram_bytes": data + bss,
@@ -153,6 +153,44 @@ def build_firmware(zephyr_base, sdk):
         json.dumps({"verified": True, "symbols": dma, "hardware_stress_tested": False}, indent=2)
         + "\n", encoding="utf-8")
     verify_can_resources(image)
+    verify_rs485_resources(image)
+
+
+def verify_rs485_resources(image):
+    dts = re.sub(r"/\*.*?\*/", "", (image / "zephyr.dts").read_text(), flags=re.S)
+    node = re.search(r"\bserial@40011000\s*\{(.*?)\};", dts, re.S)
+    if node is None:
+        raise RuntimeError("Missing compiled USART1 node")
+    body = node[1]
+    for prop, expected in (("reg", [0x40011000, 0x400]), ("clocks", [0x44, 0x10]),
+                           ("interrupts", [37, 0]), ("current-speed", [19200])):
+        match = re.search(rf"\b{prop}\s*=([^;]+);", body)
+        values = [] if match is None else [int(n, 0) for n in re.findall(
+            r"0x[0-9a-fA-F]+|\b[0-9]+\b", match[1])]
+        if values != expected:
+            raise RuntimeError(f"Incorrect USART1 {prop}: {values}")
+    if ('status = "okay"' not in body or '&usart1_tx_pb14' not in body
+            or '&usart1_rx_pb15' not in body or 'de-enable;' in body
+            or 'single-wire;' in body):
+        raise RuntimeError("Incorrect RS485 pinctrl/mode")
+    if not re.search(r"rs485-de-gpios\s*=\s*<\s*&gpiod\s+0x8\s+0x0\s*>;", dts):
+        raise RuntimeError("RS485 DE must be PD8 active high")
+    config = (image / ".config").read_text().splitlines()
+    for line in ("CONFIG_COMM_M4=y", "CONFIG_UART_INTERRUPT_DRIVEN=y",
+                 "CONFIG_UART_USE_RUNTIME_CONFIGURE=y"):
+        if line not in config:
+            raise RuntimeError(f"Missing RS485 configuration: {line}")
+    for line in ("CONFIG_MODBUS=y", "CONFIG_UART_ASYNC_API=y", "CONFIG_UART_CONSOLE=y"):
+        if line in config:
+            raise RuntimeError(f"Unexpected RS485/console configuration: {line}")
+    (ARTIFACTS / "rs485-board-resources.json").write_text(json.dumps({
+        "compiled_dts_verified": True, "uart": "USART1", "address": "0x40011000",
+        "clock_bus": "APB2", "clock_mask": "0x10", "irq": 37,
+        "tx_pin": "PB14", "rx_pin": "PB15", "de_pin": "PD8", "de_active_high": True,
+        "baudrate": 19200, "format": "8N1", "native_api": "UART interrupt/GPIO/CRC",
+        "physical_interfaces_tested": False, "de_waveform_tested": False,
+        "rx_timestamp_source": "software ISR byte completion; cycle32 unfolded",
+    }, indent=2) + "\n", encoding="utf-8")
 
 
 def verify_can_resources(image):
@@ -220,6 +258,11 @@ def test_suite(zephyr_base, suite):
         summary["backend"] = "three independent native Zephyr CAN loopback devices"
         summary["bxcan_registers_emulated"] = False
         summary["shared_filter_clock_hardware_tested"] = False
+    if suite == "rs485":
+        summary["backend"] = "test-only UART/DE backend; production RS485 link/router/codec"
+        summary["uart_tc_emulated"] = False
+        summary["rs485_bus_emulated"] = False
+        summary["de_waveform_tested"] = False
     shutil.copy2(output / "zephyr/.config", ARTIFACTS / f"{suite}.config")
     (ARTIFACTS / f"{suite}-summary.json").write_text(
         json.dumps(summary, indent=2) + "\n", encoding="utf-8")
@@ -227,7 +270,7 @@ def test_suite(zephyr_base, suite):
 
 
 def test_all(zephyr_base):
-    suites = {suite: test_suite(zephyr_base, suite) for suite in ("core", "integration", "usb", "can_multi")}
+    suites = {suite: test_suite(zephyr_base, suite) for suite in ("core", "integration", "usb", "can_multi", "rs485")}
     summary = {"result": "PASS", "passed": sum(s["passed"] for s in suites.values()),
                "suites": suites, "physical_interfaces_tested": False}
     (ARTIFACTS / "test-summary.json").write_text(
@@ -235,6 +278,9 @@ def test_all(zephyr_base):
     run([sys.executable, APP / "scripts/host_tool.py", "selftest"], "host-tool-selftest.log")
     vectors = ARTIFACTS / "vectors"
     vectors.mkdir(exist_ok=True)
+    run([sys.executable, APP / "scripts/rs485_tool.py", "selftest"], "rs485-tool-selftest.log")
+    run([sys.executable, APP / "scripts/rs485_tool.py", "vectors", "--output", vectors],
+        "rs485-vectors.log")
     run([sys.executable, APP / "scripts/usb_tool.py", "selftest"], "usb-tool-selftest.log")
     run([sys.executable, APP / "scripts/usb_tool.py", "vectors", "--output", vectors],
         "usb-vectors.log")
@@ -247,7 +293,7 @@ def test_all(zephyr_base):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=("all", "firmware", "test", "integration", "usb", "can"), default="all")
+    parser.add_argument("--mode", choices=("all", "firmware", "test", "integration", "usb", "can", "rs485"), default="all")
     parser.add_argument("--zephyr-base", type=Path, required=True)
     parser.add_argument("--sdk", type=Path, required=True)
     args = parser.parse_args()
@@ -275,6 +321,8 @@ def main():
         test_suite(args.zephyr_base, "usb")
     if args.mode == "can":
         test_suite(args.zephyr_base, "can_multi")
+    if args.mode == "rs485":
+        test_suite(args.zephyr_base, "rs485")
     if args.mode in ("all", "firmware"):
         build_firmware(args.zephyr_base, args.sdk)
     sources = []
