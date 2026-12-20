@@ -2,7 +2,7 @@
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
-#include <comm/router.h>
+#include <router.h>
 
 LOG_MODULE_REGISTER(comm_main, LOG_LEVEL_INF);
 
@@ -39,7 +39,7 @@ int main(void)
 		LOG_ERR("Router initialization failed");
 		fault = true;
 	}
-	LOG_INF("Bianliu %s: M0 ready; physical communication links disabled", COMM_APP_VERSION);
+	LOG_INF("Bianliu %s: ready; physical communication links disabled", COMM_APP_VERSION);
 	LOG_INF("USB VBUS disabled; RS485 DE inactive; D6 indicates degraded mode");
 	while (true) {
 		if (led_ready) {

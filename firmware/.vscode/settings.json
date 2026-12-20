@@ -1,0 +1,19 @@
+{
+    "zephyr-workbench.build.configurations": [
+        {
+            "name": "primary",
+            "board": "bianliu_comm_f765vg",
+            "active": "true",
+            "default-runner": "jlink"
+        }
+    ],
+    "zephyr-workbench.westWorkspace": "${env:ZEPHYR_BASE}/../..",
+    "zephyr-workbench.toolchain": "zephyr",
+    "zephyr-workbench.sdk": "${env:ZEPHYR_SDK_INSTALL_DIR}",
+    "zephyr-workbench.intellisense.provider": "cpptools",
+    "cmake.configureOnOpen": false,
+    "cmake.enableAutomaticKitScan": false,
+    "terminal.integrated.env.windows": {
+        "PYTHONDONTWRITEBYTECODE": "1"
+    }
+}

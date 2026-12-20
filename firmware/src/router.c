@@ -3,7 +3,7 @@
 #include <string.h>
 #include <zephyr/kernel.h>
 #include <zephyr/sys/util.h>
-#include <comm/router.h>
+#include <router.h>
 
 struct ingress_item {
 	struct comm_message message;

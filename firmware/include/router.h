@@ -5,10 +5,10 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-#include <comm/message.h>
+#include <message.h>
 
 #define COMM_QUEUE_DEPTH 16U
-#define COMM_APP_VERSION "0.1.0-m0"
+#define COMM_APP_VERSION "0.1.0"
 
 enum comm_port {
 	COMM_PORT_ETH,

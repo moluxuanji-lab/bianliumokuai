@@ -1,0 +1,11 @@
+{
+    "recommendations": [
+        "Ac6.zephyr-workbench",
+        "Ac6.devicetree-manager-for-zephyr",
+        "ms-vscode.cpptools",
+        "ms-vscode.cmake-tools",
+        "marus25.cortex-debug",
+        "ms-vscode.vscode-serial-monitor",
+        "theqtcompany.qt-cpp"
+    ]
+}

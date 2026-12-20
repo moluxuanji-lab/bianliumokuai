@@ -1,0 +1,135 @@
+name: Build and release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  QT_VERSION: "6.12.0"
+  AQT_SOURCE: "git+https://github.com/miurahr/aqtinstall.git"
+
+jobs:
+  tools:
+    name: Tools and repository checks
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Run tools regression tests
+        run: python -B tools/dev.py test
+
+  firmware:
+    name: Firmware build
+    needs: tools
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build wget xz-utils
+      - name: Initialize Zephyr 4.5.1 workspace
+        run: |
+          python -m pip install west
+          west init -m https://github.com/zephyrproject-rtos/zephyr --mr v4.5.1 "$RUNNER_TEMP/zephyr_ws"
+          cd "$RUNNER_TEMP/zephyr_ws"
+          west update --narrow -o=--depth=1
+          west zephyr-export
+          python -m pip install -r "$(west config manifest.path)/scripts/requirements.txt"
+      - name: Install Zephyr SDK 1.0.1
+        run: |
+          sdk_archive="zephyr-sdk-1.0.1_linux-x86_64_minimal.tar.xz"
+          wget -q "https://github.com/zephyrproject-rtos/sdk-ng/releases/download/v1.0.1/${sdk_archive}"
+          tar -xf "${sdk_archive}" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/zephyr-sdk-1.0.1/setup.sh" -t arm-zephyr-eabi
+      - name: Build firmware
+        run: |
+          cd "$RUNNER_TEMP/zephyr_ws"
+          zephyr_base="$(pwd)/$(west config manifest.path)"
+          cd "$GITHUB_WORKSPACE"
+          export BIANLIU_ZEPHYR_BASE="$zephyr_base"
+          export BIANLIU_SDK_ROOT="$RUNNER_TEMP/zephyr-sdk-1.0.1"
+          python -B tools/dev.py firmware
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware-build
+          path: |
+            firmware/build/primary/zephyr/zephyr.elf
+            firmware/build/primary/zephyr/zephyr.hex
+            firmware/build/primary/zephyr/zephyr.bin
+          if-no-files-found: error
+
+  desktop:
+    name: Desktop build and tests
+    needs: tools
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Linux packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build libgl1-mesa-dev \
+            libxcb-cursor0 libxkbcommon-x11-0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
+            libxcb-render-util0 libxcb-util1
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          aqtsource: ${{ env.AQT_SOURCE }}
+          modules: qtserialport
+          cache: true
+      - name: Configure desktop
+        run: cmake -S desktop -B build/desktop-ci -G Ninja -DCMAKE_BUILD_TYPE=Release -DFHMI_BUILD_TESTS=ON
+      - name: Build desktop
+        run: cmake --build build/desktop-ci --parallel
+      - name: Test desktop
+        run: ctest --test-dir build/desktop-ci --output-on-failure --no-tests=error
+
+  release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [firmware, desktop]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          name: firmware-build
+          path: firmware-build
+      - name: Package firmware release assets
+        run: python -B tools/release.py --input firmware-build --output release --tag "$GITHUB_REF_NAME"
+      - name: Publish release
+        working-directory: release
+        run: |
+          assets=(firmware.elf firmware.hex firmware.bin SHA256SUMS.txt)
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+          fi

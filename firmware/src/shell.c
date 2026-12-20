@@ -4,7 +4,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/shell/shell.h>
-#include <comm/router.h>
+#include <router.h>
 
 LOG_MODULE_REGISTER(comm_shell, LOG_LEVEL_INF);
 
@@ -12,7 +12,7 @@ static int cmd_version(const struct shell *shell, size_t argc, char **argv)
 {
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
-	shell_print(shell, "bianliu_comm %s; protocol=1; phase=M0", COMM_APP_VERSION);
+	shell_print(shell, "bianliu_comm %s; protocol=1", COMM_APP_VERSION);
 	return 0;
 }
 
@@ -27,7 +27,7 @@ static int cmd_status(const struct shell *shell, size_t argc, char **argv)
 		shell_error(shell, "Router unavailable (%d)", err);
 		return err;
 	}
-	shell_print(shell, "phase=M0 uptime_ms=%lld physical_links=disabled ingress=%u/%u",
+	shell_print(shell, "uptime_ms=%lld physical_links=disabled ingress=%u/%u",
 		    (long long)k_uptime_get(), snapshot.ingress_pending, COMM_QUEUE_DEPTH);
 	for (enum comm_port i = COMM_PORT_ETH; i < COMM_PORT_COUNT; i++) {
 		shell_print(shell, "%s enabled=%u ready=%u tx_queue=%u/%u", comm_port_name(i),
@@ -97,6 +97,6 @@ SHELL_STATIC_SUBCMD_SET_CREATE(route_commands,
 	SHELL_SUBCMD_SET_END
 );
 
-SHELL_CMD_ARG_REGISTER(status, NULL, "Show M0 status", cmd_status, 1, 0);
+SHELL_CMD_ARG_REGISTER(status, NULL, "Show system status", cmd_status, 1, 0);
 SHELL_CMD_ARG_REGISTER(version, NULL, "Show firmware and protocol version", cmd_version, 1, 0);
 SHELL_CMD_REGISTER(route, &route_commands, "Communication router", NULL);

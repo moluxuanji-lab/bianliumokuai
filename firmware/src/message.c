@@ -3,7 +3,7 @@
 #include <string.h>
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/crc.h>
-#include <comm/message.h>
+#include <message.h>
 
 int comm_message_validate(const struct comm_message *message)
 {

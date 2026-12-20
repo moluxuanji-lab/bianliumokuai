@@ -1,28 +1,24 @@
-# 变流模块通讯板：M0
+# 变流模块通讯板
 
-基于 Zephyr 4.5.0 的独立应用。首轮包含 STM32F765VG 板级启动配置、统一消息编解码、六口路由内核和 QEMU 自动测试。**实板尚未验证，六个物理通信接口均未启动。**
+基于 Zephyr 4.5.1 的独立应用。首轮包含 STM32F765VG 板级启动配置、统一消息编解码、六口路由内核。**实板尚未验证，六个物理通信接口均未启动。**
+
+自有代码采用 GPL-3.0-or-later；`desktop/` 为 FluentHMI-Studio（GPL-3.0）上游源码，第三方代码沿用各自目录或源文件中的许可证声明。
 
 ## 目录结构
 
 | 路径 | 内容 |
 | --- | --- |
-| `docs/` | 原始需求与引脚基线、SRS 修订、协议/接口说明、实板验收与状态记录 |
+| `docs/` | 原始需求与引脚基线、SRS 修订、功能设计文档、协议/接口说明、实板验收与状态记录 |
 | `firmware/` | Zephyr 固件应用（板级定义、`src/`、`include/`、构建脚本） |
-| `tests/` | Zephyr QEMU 测试套件（当前：`core`） |
+| `tests/` | 按模块组织的测试源（当前：`message`、`router`） |
+| `tools/` | 开发入口、构建清理、发布打包与工具回归测试 |
 | `desktop/` | Qt 上位机源码（FluentHMI-Studio，见 `desktop/UPSTREAM.md`） |
 
 ## 分支模型
 
-| 分支 | 阶段 | 说明 |
-| --- | --- | --- |
-| `main` | M0 | 最初阶段（0.1.0-m0），默认分支 |
-| `m1` | M1 | 0.2.0-m1：IPv4 UDP ↔ CAN3 |
-| `m2` | M2 | 0.3.0-m2：USB CDC-ACM 业务接口 |
-| `m3` | M3 | 0.4.0-m3：CAN1/CAN2 三路 CAN |
-| `m4` | M4 | 0.5.0-m4：USART1 RS485 |
-| `m5` | M5 | 0.6.0-m5：外部 SPI NOR、NVS 与 LittleFS |
+`main` 是集成分支，始终保存最新通过验证的版本。后续改动从当前 `main` 创建分支，验证通过后合并回 `main`；未通过验证不得合并。
 
-各阶段不再以目录快照保存多份源码，而是保留在对应分支；`main` 保持最初阶段 M0，其余阶段新增分别位于 `m1`～`m5` 分支。`docs/` 中各阶段 SRS 与状态文档保留当时的记录，其中提到的 `milestones/` 已迁移为同名分支。当前分支：`main`。
+不在仓库内按阶段保存多份源码目录快照；`docs/` 中不同版本文档保留当时的记录。当前分支：`main`。
 
 ## 开发原则
 
@@ -30,37 +26,46 @@
 - 应用、板级文件、测试、构建缓存和输出全部位于本工程；不向 Zephyr 源码树打补丁。
 - 先完成最小实现并验证，再逐口、逐功能扩展。非路由功能优先使用 Zephyr 原生子系统，能力不匹配时修订 SRS。
 
-## 构建和测试
+## 构建
 
-现有依赖：Zephyr 4.5.0 工作区、Zephyr SDK 1.0.1、`.zinstaller` Python/主机工具、SDK 内的 QEMU。无需下载依赖。
+现有依赖：Zephyr 4.5.1 工作区、Zephyr SDK 1.0.1、`.zinstaller` Python/主机工具。无需下载依赖。
 
-在仓库根目录打开 PowerShell：
+在仓库根目录使用统一开发入口：
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\firmware\scripts\build.ps1 -Mode All
+python tools/dev.py doctor
+python tools/dev.py firmware
+python tools/dev.py firmware-rebuild
+python tools/dev.py firmware-clean
+python tools/dev.py desktop --profile Debug
+python tools/dev.py desktop-test --profile Debug
+python tools/dev.py desktop-clean --profile Debug
+python tools/dev.py test
 ```
 
-`-Mode Test` 仅构建并运行 QEMU；`-Mode Firmware` 仅构建目标板并检查大小。`-ZephyrBase`、`-SdkRoot`、`-ToolsEnvironment` 可覆盖机器路径。
+`tools/dev.py` 支持通过 `BIANLIU_ZEPHYR_BASE`、`BIANLIU_SDK_ROOT`、`BIANLIU_ENV_SCRIPT`、`BIANLIU_QT_DIR`、`BIANLIU_CMAKE`、`BIANLIU_NINJA`、`BIANLIU_MINGW_BIN` 覆盖工具路径。固件构建由 `tools/build_firmware.py` 执行：它读取 `firmware/.vscode/settings.json` 中当前激活的 Workbench 构建配置（配置名和板名），使用与 Workbench Build 相同的 `west build` 参数和构建目录 `firmware/build/<配置名>`（默认 `firmware/build/primary`），并复用 CMakeLists 配置的 `firmware/build/workbench-cache` 缓存；因此 Workbench 点击 Build 与命令行构建共享同一构建树和产物。命令行在此基础上额外检查只读工作区布局、Zephyr 4.5.1、构建 warning 以及 BIN ≤384 KiB / 静态 RAM ≤256 KiB 预算并打印内存报告。脚本在当前进程设置 `PYTHONDONTWRITEBYTECODE=1`，应用不得放入只读 Zephyr 工作区内，脚本会拒绝该布局。脚本不注册 Workbench 应用，避免注册操作修改原工作区配置。
 
-本机 SDK 的 QEMU 缺少 `libgcc_s_seh-1.dll`。脚本将已安装 Git for Windows 的 `C:\Program Files\Git\ucrt64\bin` 加入当前进程 PATH，供 QEMU 加载 UCRT 运行库；不复制 DLL、不修改 SDK 或系统 PATH。其他机器可用 `-QemuRuntimeDirectory` 指定兼容的已有运行库目录。
+- `firmware/build/primary`：Workbench 与命令行共用的目标板编译目录；`firmware/build/workbench-cache` 为工具链能力缓存。
 
-脚本在当前进程设置 `PYTHONDONTWRITEBYTECODE=1`，将 CMake 缓存放入本工程根目录的 `build/m0/cache`。应用不得放入只读 Zephyr 工作区内，脚本会拒绝该布局。脚本不注册 Workbench 应用，避免注册操作修改原工作区配置。
-
-- `build/m0/firmware`：目标板编译目录。
-- `build/m0/tests`：`mps2/an385` QEMU 测试目录；仿真仅验证协议与路由，不模拟 STM32 外设。
-- `artifacts/m0`：ELF、HEX、BIN、map、实际 `.config`、生成设备树、内存报告、测试日志、测试摘要与 SHA-256 清单。
+脚本只执行构建和大小检查，不复制或归档产物；归档由独立流程处理。
 
 开发镜像从 `0x08000000` 启动，无 MCUboot、签名头或 trailer。脚本要求 BIN ≤384 KiB，静态 RAM（GNU size 的 data+bss）≤256 KiB；运行时栈峰值和最终 OTA 槽占用仍需后续验证。
 
+## CI 与发布
+
+`.github/workflows/build-release.yml` 在 push 和 PR 时运行工具脚本回归测试、固件构建以及桌面端构建测试；推送 `v*` 标签时发布 `firmware.elf`、`firmware.hex`、`firmware.bin` 与 `SHA256SUMS.txt`。本地可用 `python tools/release.py --input firmware/build/primary/zephyr --output dist --tag v0.1.0` 生成同套资产。
+
+`.github/workflows/mirror-gitee.yml` 会在 `main` 推送、标签推送、每日定时和手动触发时把 `main` 与全部 tag 镜像到 Gitee；需要在仓库 secret 中配置 `GITEE_TOKEN`，并确保 Gitee 仓库与工作流中的目标地址一致。
+
 ## 板级状态
 
-8 MHz HSE bypass，经 PLL M=4/N=216/P=2/Q=9 得到 216 MHz 主时钟；APB1=54 MHz，APB2=108 MHz，PLL Q=48 MHz。主 RAM 使用 384 KiB SRAM；128 KiB DTCM 保留为独立内存区域，M0 未主动分配数据到 DTCM。
+8 MHz HSE bypass，经 PLL M=4/N=216/P=2/Q=9 得到 216 MHz 主时钟；APB1=54 MHz，APB2=108 MHz，PLL Q=48 MHz。主 RAM 使用 384 KiB SRAM；128 KiB DTCM 保留为独立内存区域，当前版本未主动分配数据到 DTCM。
 
-PE10/D6 高有效。PC7 为低电平关闭 VBUS；PD8 为低电平接收；两脚使用 GPIO hog，在 GPIO 驱动初始化时设为低电平，应用再次确认配置。PC6 配置为低有效过流输入。USB 电源保持关闭，因此 M0 尚未实现运行期过流中断和锁定恢复。
+PE10/D6 高有效。PC7 为低电平关闭 VBUS；PD8 为低电平接收；两脚使用 GPIO hog，在 GPIO 驱动初始化时设为低电平，应用再次确认配置。PC6 配置为低有效过流输入。USB 电源保持关闭，因此当前版本尚未实现运行期过流中断和锁定恢复。
 
 RTT Shell 使用通道 0，logging 经原生 Shell 日志后端输出。正常启动后，因为所有物理链路未就绪，D6 以 1 Hz 表示降级；初始化失败时以 4 Hz 闪烁，不显示全功能正常状态。
 
-目标板使用原生 MPU 硬件栈保护。Zephyr 4.5.0 的 `STACK_SENTINEL` 依赖 `!MPU_STACK_GUARD`，二者不能同时启用，因此软件栈哨兵在 QEMU 测试配置中启用；此原生限制已写入需求修订稿。
+目标板使用原生 MPU 硬件栈保护。Zephyr 4.5.1 的 `STACK_SENTINEL` 依赖 `!MPU_STACK_GUARD`，二者不能同时启用；此原生限制已写入需求修订稿。
 
 ## RTT 命令
 
@@ -77,7 +82,7 @@ route enable usb on
 
 ## 路由接口
 
-接口见 `firmware/include/comm/message.h`、`firmware/include/comm/router.h`，详细约定见 [消息与路由契约](docs/PROTOCOL_AND_ROUTER.md)。
+接口见 `firmware/include/message.h`、`firmware/include/router.h`，详细约定见 [消息与路由契约](docs/PROTOCOL_AND_ROUTER.md)。
 
 - `comm_message_decode/encode`：严格完整帧编解码。
 - `comm_router_submit/submit_wire`：验证并复制到入口队列。
@@ -86,10 +91,8 @@ route enable usb on
 - `comm_router_set_enabled/set_ready`：管理开关及链路状态。
 - `comm_router_get_snapshot`：同时查询全部状态和计数。
 
-测试镜像通过 `CONFIG_ZTEST` 独有的测试控制函数模拟链路、暂停消费者，验证拥塞和状态变更；固件镜像不编译这些函数。
-
 ## 上板前与下一步
 
 按照 [SWD/RTT 上板步骤](docs/BRINGUP.md) 验证实际硬件，再依次接入以太网↔CAN3、USB、CAN1/CAN2、RS485、存储与配置、MCUmgr/MCUboot 和健壮性功能。
 
-原始需求和引脚表保存在 `docs/baseline`；修订稿为 `docs/SRS_V1.1-M0.md`，阶段落实情况与未决项见 [需求落实矩阵](docs/M0_SCOPE.md)。
+原始需求和引脚表保存在 `docs/baseline`；修订稿为 `docs/SRS_V1.1.md`，落实情况与未决项见 [需求落实矩阵](docs/SCOPE.md)，各功能设计与验收计划见 [feature-design](docs/feature-design)。
