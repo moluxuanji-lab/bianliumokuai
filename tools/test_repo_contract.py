@@ -3,11 +3,15 @@
 import json
 from pathlib import Path
 import re
+import sys
 import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT_LICENSE = "SPDX-License-Identifier: GPL-3.0-or-later"
+if str(ROOT / "tools") not in sys.path:
+    sys.path.insert(0, str(ROOT / "tools"))
+import dev
 
 
 class RepositoryContract(unittest.TestCase):
@@ -56,9 +60,13 @@ class RepositoryContract(unittest.TestCase):
         self.assertIn("tools/dev.py test-firmware", workflow)
         self.assertIn("ci-constraints.txt", workflow)
         self.assertIn("sha256sum -c", workflow)
-        self.assertIsNone(re.search(r"uses:\s*\S+@v\d", workflow), "actions must be pinned to commits")
+        self.assertIsNone(re.search(r"uses:\s*\S+@v\d", workflow),
+                          "actions must be pinned to commits")
         # west update imports packages from Zephyr's requirements, so they come first.
-        self.assertLess(workflow.index("python -m pip install -r"), workflow.index("west update --narrow"))
+        self.assertLess(workflow.index("python -m pip install -r"),
+                        workflow.index("west update --narrow"))
+        # twister looks QEMU up on PATH and, finding none, only builds the tests.
+        self.assertIn('echo "$sdk_root/hosttools/qemu" >> "$GITHUB_PATH"', workflow)
         # Every job is bounded and prints which commit it actually checked out.
         self.assertEqual(workflow.count("timeout-minutes:"), workflow.count("runs-on:"))
         self.assertEqual(workflow.count("checked_out=$GITHUB_SHA"), workflow.count("runs-on:"))
@@ -101,6 +109,10 @@ class RepositoryContract(unittest.TestCase):
             self.assertIn("USER_CACHE_DIR", cmake)
             self.assertIn("build/test-cache", cmake)
         self.assertIn("tools/dev.py test-firmware", self.read("tests/README.md"))
+        # dev.py checks twister's report against these names, so each must be declared.
+        self.assertEqual(len(dev.FIRMWARE_TEST_SCENARIOS), len(dev.FIRMWARE_TEST_SUITES))
+        for suite, scenario in zip(dev.FIRMWARE_TEST_SUITES, dev.FIRMWARE_TEST_SCENARIOS):
+            self.assertIn(f"{scenario}:", self.read(f"{suite}/tests.yaml"))
 
     def test_firmware_cache_comment_matches_the_build_script(self):
         comment = self.read("firmware/CMakeLists.txt")

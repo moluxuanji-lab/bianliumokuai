@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Offline tests for tools/dev.py guards and tool discovery; never build or touch real outputs."""
+import json
 import os
 from pathlib import Path
 import sys
@@ -223,18 +224,81 @@ class LocalToolsAndEntryPoints(unittest.TestCase):
             "-p", "qemu_x86", "--outdir", "build/twister-out", "--short-build-path",
         ]
         with patch.object(dev.os, "name", "posix"), patch.object(dev, "run_with_west",
-                                                                return_value=0) as run_west:
+                                                                return_value=0) as run_west, \
+                patch.object(dev, "verify_twister_report") as verify:
             self.assertEqual(dev.test_firmware(tools), 0)
         self.assertEqual(run_west.call_args.args[1], arguments)
+        self.assertEqual(verify.call_args.args[0],
+                         dev.ROOT / "build" / "twister-out" / "twister.json")
 
         # The Windows console drain is slow, so only there are the suites run one at a
         # time with a widened timeout.
         with patch.object(dev.os, "name", "nt"), patch.object(dev, "run_with_west",
-                                                              return_value=0) as run_west:
+                                                              return_value=0) as run_west, \
+                patch.object(dev, "verify_twister_report"):
             self.assertEqual(dev.test_firmware(tools), 0)
         self.assertEqual(run_west.call_args.args[1], arguments + [
             "--jobs", "1", "--timeout-multiplier", str(dev.WINDOWS_TEST_TIMEOUT_MULTIPLIER),
         ])
+
+    @staticmethod
+    def write_twister_report(path, suites):
+        """Write a twister.json-shaped report: name -> (suite status, [(case, status, reason)])."""
+        report = {"environment": {}, "testsuites": [
+            {"name": name, "status": status, "reason": None, "testcases": [
+                {"identifier": case, "status": case_status, "reason": reason}
+                for case, case_status, reason in cases]}
+            for name, (status, cases) in suites.items()]}
+        path.write_text(json.dumps(report), encoding="utf-8")
+        return path
+
+    def test_firmware_tests_reject_a_report_that_only_built_the_tests(self):
+        # twister writes this and exits 0 when it cannot find QEMU on PATH.
+        built_only = [("test_case", "not run", "Test was built only")]
+        with tempfile.TemporaryDirectory() as tmp:
+            report = self.write_twister_report(Path(tmp) / "twister.json", {
+                "bianliu_comm.message": ("not run", built_only),
+                "bianliu_comm.router": ("not run", built_only),
+            })
+            with self.assertRaises(SystemExit) as stop:
+                dev.verify_twister_report(report)
+        self.assertIn("no test case executed", stop.exception.code)
+        self.assertIn("bianliu_comm.router/test_case: not run (Test was built only)",
+                      stop.exception.code)
+
+    def test_firmware_tests_reject_a_failed_or_missing_suite(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            passed = [("test_case", "passed", None)]
+            report = self.write_twister_report(Path(tmp) / "twister.json", {
+                "bianliu_comm.message": ("passed", passed),
+            })
+            with self.assertRaises(SystemExit) as stop:
+                dev.verify_twister_report(report)
+            self.assertIn("expected suites ['bianliu_comm.message', 'bianliu_comm.router']",
+                          stop.exception.code)
+
+            report = self.write_twister_report(Path(tmp) / "twister.json", {
+                "bianliu_comm.message": ("passed", passed),
+                "bianliu_comm.router": ("failed", passed + [("bad_case", "failed", "assertion")]),
+            })
+            with self.assertRaises(SystemExit) as stop:
+                dev.verify_twister_report(report)
+            self.assertIn("bianliu_comm.router: suite failed", stop.exception.code)
+            self.assertIn("bianliu_comm.router/bad_case: failed (assertion)", stop.exception.code)
+
+            self.assertNotIn("no test case executed", stop.exception.code)
+            with self.assertRaises(SystemExit) as stop:
+                dev.verify_twister_report(Path(tmp) / "absent.json")
+            self.assertIn("Cannot read the twister report", stop.exception.code)
+
+    def test_firmware_tests_accept_a_fully_passed_report(self):
+        passed = [("test_a", "passed", None), ("test_b", "passed", None)]
+        with tempfile.TemporaryDirectory() as tmp:
+            report = self.write_twister_report(Path(tmp) / "twister.json", {
+                "bianliu_comm.message": ("passed", passed),
+                "bianliu_comm.router": ("passed", passed),
+            })
+            self.assertIsNone(dev.verify_twister_report(report))
 
     def test_firmware_tests_refuse_an_unexpected_zephyr(self):
         tools = {"zephyrBase": "C:/zephyr", "sdk": "C:/sdk", "zephyrVersion": "4.4.0"}
@@ -254,9 +318,11 @@ class LocalToolsAndEntryPoints(unittest.TestCase):
         self.assertEqual(env["GIT_OPTIONAL_LOCKS"], "0")
 
     def test_west_is_required_without_an_environment_script(self):
-        with patch.object(dev.os, "name", "posix"), patch.object(dev.shutil, "which", return_value=None):
+        tools = {"zephyrBase": "C:/zephyr", "sdk": "C:/sdk"}
+        with patch.object(dev.os, "name", "posix"), \
+                patch.object(dev.shutil, "which", return_value=None):
             with self.assertRaises(SystemExit):
-                dev.run_with_west({"zephyrBase": "C:/zephyr", "sdk": "C:/sdk"}, ["twister"])
+                dev.run_with_west(tools, ["twister"])
 
     def test_main_rejects_desktop_options_on_firmware_actions(self):
         for action in ("firmware", "test-firmware", "test"):

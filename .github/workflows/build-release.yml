@@ -96,9 +96,13 @@ jobs:
           tar -xf toolchain_gnu_linux-x86_64_arm-zephyr-eabi.tar.xz -C "$sdk_root/gnu"
           tar -xf toolchain_gnu_linux-x86_64_x86_64-zephyr-elf.tar.xz -C "$sdk_root/gnu"
           "$sdk_root/setup.sh" -t arm-zephyr-eabi -t x86_64-zephyr-elf -h
-          # Zephyr searches PATH for QEMU; use the copy that was verified above.
           echo "BIANLIU_SDK_ROOT=$sdk_root" >> "$GITHUB_ENV"
+          # CMake uses exactly the QEMU copy that was verified above ...
           echo "QEMU_BIN_PATH=$sdk_root/hosttools/qemu" >> "$GITHUB_ENV"
+          # ... and twister must also find it on PATH. It looks QEMU up with
+          # shutil.which() and, finding none, only builds the tests while still
+          # exiting 0.
+          echo "$sdk_root/hosttools/qemu" >> "$GITHUB_PATH"
       - name: Build firmware
         run: python -B tools/dev.py firmware
       - name: Run firmware unit tests under QEMU

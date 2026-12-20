@@ -17,6 +17,8 @@ python tools/dev.py test-firmware
 
 该命令通过 twister 在 `qemu_x86` 上构建并运行全部模块测试，报告保存在 `build/twister-out/`。各测试目录的 `CMakeLists.txt` 把 Zephyr 的工具链能力缓存重定向到 `build/test-cache/`，配置测试不会写入只读的 Zephyr 工作区。CI 执行同一条命令。
 
+twister 在 PATH 上找不到 QEMU 时只编译测试，并且仍以 0 退出。为了避免这种“通过但什么都没跑”的结果，该命令会核对 `build/twister-out/twister.json`：两套用例必须都实际执行，且每个用例都通过，否则命令失败。
+
 在 Linux（CI）上两套用例几秒内跑完。Windows 上 twister 逐字节读取 QEMU 控制台，两套用例合计约 8 KiB 的输出要两分钟左右才能读完，因此 `tools/dev.py` 在 Windows 上让用例串行执行并放宽超时；用例本身在 QEMU 中不到三秒结束。需要快速反复运行单个模块时，可以直接构建并运行它，输出即时打印到终端（先按 `Ctrl-A`、再按 `X` 退出 QEMU）：
 
 ```powershell

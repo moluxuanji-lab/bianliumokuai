@@ -20,6 +20,8 @@ QT_VERSION = "6.12.0"
 DESKTOP_PROFILES = {"Debug": "debug", "Release": "release"}
 DESKTOP_ACTIONS = {"desktop", "desktop-rebuild", "desktop-clean", "desktop-test"}
 FIRMWARE_TEST_SUITES = ("tests/message", "tests/router")
+# The scenario names those directories declare in tests.yaml, as twister reports them.
+FIRMWARE_TEST_SCENARIOS = ("bianliu_comm.message", "bianliu_comm.router")
 FIRMWARE_TEST_PLATFORM = "qemu_x86"
 # twister on Windows drains the QEMU console at roughly 60 B/s; see test_firmware().
 WINDOWS_TEST_TIMEOUT_MULTIPLIER = 6
@@ -216,6 +218,40 @@ def build_firmware(tools):
     )
 
 
+def verify_twister_report(path, expected_suites=FIRMWARE_TEST_SCENARIOS):
+    """Exit with a message unless every expected suite ran and all its test cases passed.
+
+    twister exits 0 when it cannot find QEMU: it builds the tests and reports
+    "Test was built only", so a green run alone does not show that anything ran.
+    """
+    try:
+        with open(path, encoding="utf-8") as stream:
+            report = json.load(stream)
+    except (OSError, ValueError) as exc:
+        sys.exit(f"Cannot read the twister report {path}: {exc}")
+    suites = report.get("testsuites") or []
+    problems = []
+    names = [suite.get("name") for suite in suites]
+    if sorted(names) != sorted(expected_suites):
+        found = sorted(name for name in names if name)
+        problems.append(f"expected suites {sorted(expected_suites)}, the report has {found}")
+    executed = 0
+    for suite in suites:
+        if suite.get("status") != "passed":
+            problems.append(f"{suite.get('name')}: suite {suite.get('status')} "
+                            f"({suite.get('reason')})")
+        for case in suite.get("testcases") or []:
+            if case.get("status") == "passed":
+                executed += 1
+            else:
+                problems.append(f"{suite.get('name')}/{case.get('identifier')}: "
+                                f"{case.get('status')} ({case.get('reason')})")
+    if not executed:
+        problems.insert(0, "no test case executed")
+    if problems:
+        sys.exit("Firmware tests did not all run and pass:\n  " + "\n  ".join(problems))
+
+
 def test_firmware(tools):
     """Build and run every Zephyr module test with twister under QEMU."""
     check_zephyr_version(tools)
@@ -235,7 +271,9 @@ def test_firmware(tools):
         arguments += [
             "--jobs", "1", "--timeout-multiplier", str(WINDOWS_TEST_TIMEOUT_MULTIPLIER),
         ]
-    return run_with_west(tools, arguments)
+    run_with_west(tools, arguments)
+    verify_twister_report(ROOT / "build" / "twister-out" / "twister.json")
+    return 0
 
 
 def desktop_env(tools):
