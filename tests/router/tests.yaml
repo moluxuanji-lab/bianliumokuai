@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+tests:
+  bianliu_comm.router:
+    platform_allow:
+      - qemu_x86
+    tags:
+      - router

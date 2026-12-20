@@ -1,9 +1,10 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 #include <errno.h>
 #include <string.h>
 #include <zephyr/kernel.h>
 #include <zephyr/sys/util.h>
 #include <router.h>
+#include <router_test.h>
 
 struct ingress_item {
 	struct comm_message message;
@@ -46,7 +47,9 @@ static bool opposite_sides(enum comm_port a, enum comm_port b)
 
 const char *comm_port_name(enum comm_port port)
 {
-	static const char *const names[] = {"eth", "can1", "can2", "rs485", "usb", "can3"};
+	/* The explicit size makes a port added to the enum without a name a build error. */
+	static const char *const names[COMM_PORT_COUNT] = {"eth", "can1", "can2", "rs485", "usb",
+							   "can3"};
 
 	return valid_port(port) ? names[port] : "invalid";
 }
@@ -119,6 +122,9 @@ int comm_router_init(void)
 				     K_THREAD_STACK_SIZEOF(router_stack), router_entry,
 				     NULL, NULL, NULL, CONFIG_COMM_ROUTER_PRIORITY, 0, K_NO_WAIT);
 
+	/* The name is diagnostic only and this module logs nothing; a failure here is
+	 * deliberately ignored because it must not fail initialization.
+	 */
 	(void)k_thread_name_set(tid, "comm_router");
 	return 0;
 }
@@ -134,6 +140,10 @@ int comm_router_submit(enum comm_port source, const struct comm_message *message
 	if (!initialized) {
 		return -EACCES;
 	}
+	if (message == NULL) {
+		return -EINVAL;
+	}
+	/* Only NULL is an argument error; other invalid messages are counted per port. */
 	err = comm_message_validate(message);
 	k_spinlock_key_t key = k_spin_lock(&state_lock);
 	struct comm_port_stats *stats = &ports[source].stats;
@@ -310,8 +320,7 @@ int comm_router_get_snapshot(struct comm_router_snapshot *snapshot)
 	return 0;
 }
 
-#if defined(CONFIG_ZTEST)
-/* Only the test image can pause the consumer and create ready mock ports. */
+#ifdef CONFIG_ZTEST
 void comm_router_test_reset(bool run)
 {
 	k_thread_suspend(&router_thread);

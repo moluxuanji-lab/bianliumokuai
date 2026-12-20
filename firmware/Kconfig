@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later
 mainmenu "Bianliu communication board"
 
 source "Kconfig.zephyr"
@@ -7,12 +7,21 @@ menu "Communication router"
 
 config COMM_ROUTER_STACK_SIZE
 	int "Router thread stack size"
-	default 3072
 	range 2048 8192
+	default 3072
+	help
+	  Stack of the thread that moves messages from the ingress queue to the
+	  per-port transmit queues. It holds one message copy (about 1 KiB) plus
+	  call frames. Confirm the final value with a stack watermark on hardware.
 
 config COMM_ROUTER_PRIORITY
 	int "Router thread priority"
-	default 4
 	range 0 10
+	default 4
+	help
+	  Zephyr priority of the router thread: 0 is the highest value allowed
+	  here and every value in the range is preemptible. Negative
+	  (cooperative) priorities are excluded so a routing backlog can never
+	  starve the shell or logging threads.
 
 endmenu

@@ -1,72 +1,116 @@
 name: Build and release
 
+# Files no job reads are skipped; tag pushes always run.
 on:
   push:
     branches: [main]
     tags: ['v*']
+    paths-ignore: ['**/.vscode/**', 'docs/baseline/**', 'docs/review/**', 'LICENSE']
   pull_request:
+    paths-ignore: ['**/.vscode/**', 'docs/baseline/**', 'docs/review/**', 'LICENSE']
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# Pull requests replace their own superseded run; main and tag runs are never cancelled
+# halfway, so a release cannot be interrupted while uploading.
 concurrency:
-  group: build-${{ github.ref }}
-  cancel-in-progress: true
+  group: build-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   QT_VERSION: "6.12.0"
-  AQT_SOURCE: "git+https://github.com/miurahr/aqtinstall.git"
+  # Pinned to a commit instead of the moving git HEAD.
+  AQT_SOURCE: "git+https://github.com/miurahr/aqtinstall.git@4c759852b1108cc801d8e24979136b895b5155d4"
 
 jobs:
   tools:
     name: Tools and repository checks
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.13'
+      - name: Record checked-out commits
+        run: echo "head=${{ github.event.pull_request.head.sha || github.sha }} checked_out=$GITHUB_SHA event=$GITHUB_EVENT_NAME ref=$GITHUB_REF"
       - name: Run tools regression tests
         run: python -B tools/dev.py test
 
   firmware:
-    name: Firmware build
+    name: Firmware build and tests
     needs: tools
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.13'
+      - name: Record checked-out commits
+        run: echo "head=${{ github.event.pull_request.head.sha || github.sha }} checked_out=$GITHUB_SHA event=$GITHUB_EVENT_NAME ref=$GITHUB_REF"
       - name: Install build tools
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends cmake ninja-build wget xz-utils
       - name: Initialize Zephyr 4.5.1 workspace
+        # Zephyr's Python requirements come first: west update imports them.
         run: |
-          python -m pip install west
+          python -m pip install west -c "$GITHUB_WORKSPACE/tools/ci-constraints.txt"
           west init -m https://github.com/zephyrproject-rtos/zephyr --mr v4.5.1 "$RUNNER_TEMP/zephyr_ws"
           cd "$RUNNER_TEMP/zephyr_ws"
+          # Zephyr's scripts/requirements.txt only includes the five files below. They are
+          # merged without `reuse`, which exists for Zephyr's licence checks that this
+          # repository does not run, so every installed package stays covered by the
+          # constraints file.
+          zephyr_dir="$(west config manifest.path)"
+          reqs="$RUNNER_TEMP/zephyr-requirements.txt"
+          grep -hv '^reuse' "$zephyr_dir"/scripts/requirements-{base,build-test,run-test,extras,compliance}.txt > "$reqs"
+          python -m pip install -r "$reqs" -c "$GITHUB_WORKSPACE/tools/ci-constraints.txt"
           west update --narrow -o=--depth=1
           west zephyr-export
-          python -m pip install -r "$(west config manifest.path)/scripts/requirements.txt"
-      - name: Install Zephyr SDK 1.0.1
+          echo "BIANLIU_ZEPHYR_BASE=$(pwd)/$zephyr_dir" >> "$GITHUB_ENV"
+      - name: Install Zephyr SDK 1.0.1 with verified checksums
+        # Every archive is checked against the release's sha256.sum before it is used;
+        # setup.sh itself downloads without verification, so it only registers what is
+        # already extracted. The minimal bundle already carries the host tools installer.
         run: |
-          sdk_archive="zephyr-sdk-1.0.1_linux-x86_64_minimal.tar.xz"
-          wget -q "https://github.com/zephyrproject-rtos/sdk-ng/releases/download/v1.0.1/${sdk_archive}"
-          tar -xf "${sdk_archive}" -C "$RUNNER_TEMP"
-          "$RUNNER_TEMP/zephyr-sdk-1.0.1/setup.sh" -t arm-zephyr-eabi
+          sdk_root="$RUNNER_TEMP/zephyr-sdk-1.0.1"
+          base_url="https://github.com/zephyrproject-rtos/sdk-ng/releases/download/v1.0.1"
+          archives="$RUNNER_TEMP/sdk-archives"
+          mkdir -p "$archives" "$sdk_root/gnu"
+          cd "$archives"
+          cat > sdk.sha256 <<'EOF'
+          ca9bc0ff66fafca1dac9d592a36d953cf16d096a9d09b1c0357f021cf9f6a7eb  zephyr-sdk-1.0.1_linux-x86_64_minimal.tar.xz
+          21b85981cb5a1818d9bc53d82af80f208946ec038b982ff1907287572ed3a634  toolchain_gnu_linux-x86_64_arm-zephyr-eabi.tar.xz
+          960fd8d8690ce130b141736e494a7bae7da1f96956f8da405de66429670b62e9  toolchain_gnu_linux-x86_64_x86_64-zephyr-elf.tar.xz
+          EOF
+          for archive in $(awk '{print $2}' sdk.sha256); do
+            wget -q "$base_url/$archive"
+          done
+          sha256sum -c sdk.sha256
+          tar -xf zephyr-sdk-1.0.1_linux-x86_64_minimal.tar.xz -C "$RUNNER_TEMP"
+          tar -xf toolchain_gnu_linux-x86_64_arm-zephyr-eabi.tar.xz -C "$sdk_root/gnu"
+          tar -xf toolchain_gnu_linux-x86_64_x86_64-zephyr-elf.tar.xz -C "$sdk_root/gnu"
+          "$sdk_root/setup.sh" -t arm-zephyr-eabi -t x86_64-zephyr-elf -h
+          echo "BIANLIU_SDK_ROOT=$sdk_root" >> "$GITHUB_ENV"
+          # The host tools installer unpacks a Yocto-style sysroot under hosttools/; its
+          # binaries carry their own libraries. Running one proves the install works.
+          qemu_bin="$sdk_root/hosttools/sysroots/x86_64-pokysdk-linux/usr/bin"
+          "$qemu_bin/qemu-system-i386" --version
+          # CMake is pointed at exactly this copy ...
+          echo "QEMU_BIN_PATH=$qemu_bin" >> "$GITHUB_ENV"
+          # ... and twister must also find it on PATH. It looks QEMU up with
+          # shutil.which() and, finding none, only builds the tests while still
+          # exiting 0.
+          echo "$qemu_bin" >> "$GITHUB_PATH"
       - name: Build firmware
-        run: |
-          cd "$RUNNER_TEMP/zephyr_ws"
-          zephyr_base="$(pwd)/$(west config manifest.path)"
-          cd "$GITHUB_WORKSPACE"
-          export BIANLIU_ZEPHYR_BASE="$zephyr_base"
-          export BIANLIU_SDK_ROOT="$RUNNER_TEMP/zephyr-sdk-1.0.1"
-          python -B tools/dev.py firmware
-      - uses: actions/upload-artifact@v4
+        run: python -B tools/dev.py firmware
+      - name: Run firmware unit tests under QEMU
+        run: python -B tools/dev.py test-firmware
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: firmware-build
           path: |
@@ -74,6 +118,13 @@ jobs:
             firmware/build/primary/zephyr/zephyr.hex
             firmware/build/primary/zephyr/zephyr.bin
           if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ztest-reports
+          path: |
+            build/twister-out/twister.json
+            build/twister-out/twister_report.xml
+          if-no-files-found: warn
 
   desktop:
     name: Desktop build and tests
@@ -83,7 +134,9 @@ jobs:
     env:
       QT_QPA_PLATFORM: offscreen
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Record checked-out commits
+        run: echo "head=${{ github.event.pull_request.head.sha || github.sha }} checked_out=$GITHUB_SHA event=$GITHUB_EVENT_NAME ref=$GITHUB_REF"
       - name: Install Linux packages
         run: |
           sudo apt-get update
@@ -91,45 +144,75 @@ jobs:
             libxcb-cursor0 libxkbcommon-x11-0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
             libxcb-render-util0 libxcb-util1
       - name: Install Qt
-        uses: jurplel/install-qt-action@v4
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
         with:
           version: ${{ env.QT_VERSION }}
           aqtsource: ${{ env.AQT_SOURCE }}
           modules: qtserialport
           cache: true
+      # The same presets tools/dev.py uses locally, so CI configures desktop/ exactly as a
+      # developer does; the presets enable the test suite.
       - name: Configure desktop
-        run: cmake -S desktop -B build/desktop-ci -G Ninja -DCMAKE_BUILD_TYPE=Release -DFHMI_BUILD_TESTS=ON
+        working-directory: desktop
+        run: cmake --preset release
       - name: Build desktop
-        run: cmake --build build/desktop-ci --parallel
+        working-directory: desktop
+        run: cmake --build --preset release --parallel
       - name: Test desktop
-        run: ctest --test-dir build/desktop-ci --output-on-failure --no-tests=error
+        run: ctest --test-dir desktop/build/release --output-on-failure --no-tests=error
 
   release:
-    name: Publish GitHub Release
+    name: Draft GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [firmware, desktop]
+    needs: firmware
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+      - name: Record checked-out commits
+        run: echo "head=${{ github.event.pull_request.head.sha || github.sha }} checked_out=$GITHUB_SHA event=$GITHUB_EVENT_NAME ref=$GITHUB_REF"
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.13'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: firmware-build
           path: firmware-build
+      - name: Verify the tagged commit is on main
+        run: |
+          git fetch origin main
+          tagged="$(git rev-parse 'HEAD^{commit}')"
+          if ! git merge-base --is-ancestor "$tagged" origin/main; then
+            echo "::error::commit $tagged is not on main; a release may only be drafted from main"
+            exit 1
+          fi
+          echo "tagged_commit=$tagged" >> "$GITHUB_ENV"
       - name: Package firmware release assets
         run: python -B tools/release.py --input firmware-build --output release --tag "$GITHUB_REF_NAME"
-      - name: Publish release
+      - name: Write release notes
+        run: |
+          {
+            echo "本 Release 由 CI 自动构建并起草。实板验收状态以对应 PR 的验证记录为准，发布前须人工确认。"
+            echo
+            echo "- 标签：\`$GITHUB_REF_NAME\`"
+            echo "- 提交：\`$tagged_commit\`"
+            echo "- Zephyr 4.5.1，Zephyr SDK 1.0.1"
+            echo "- 工作流运行：$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          } > release-notes.md
+      - name: Create the draft release
+        # An existing release is never overwritten: delete it by hand to rerun.
         working-directory: release
         run: |
           assets=(firmware.elf firmware.hex firmware.bin SHA256SUMS.txt)
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
-          else
-            gh release create "$GITHUB_REF_NAME" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+            echo "::error::release $GITHUB_REF_NAME already exists; delete it before rerunning"
+            exit 1
           fi
+          gh release create "$GITHUB_REF_NAME" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --draft --title "$GITHUB_REF_NAME" --notes-file ../release-notes.md

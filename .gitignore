@@ -5,11 +5,15 @@ __pycache__/
 *.pyc
 
 # 桌面端构建产物
-/desktop/build*/
+/desktop/build/
 *.user
+
+# 本机工具路径（含本机目录，不提交）
+/.bianliu.local.json
 
 # 本地工作区文件（含本机相对路径，不提交）
 /*.code-workspace
 
 # 本地发布打包输出
 /dist/
+/release/

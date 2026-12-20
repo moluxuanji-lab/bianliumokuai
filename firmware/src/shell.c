@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 #include <errno.h>
 #include <string.h>
 #include <zephyr/kernel.h>
@@ -6,7 +6,7 @@
 #include <zephyr/shell/shell.h>
 #include <router.h>
 
-LOG_MODULE_REGISTER(comm_shell, LOG_LEVEL_INF);
+LOG_MODULE_REGISTER(comm_shell);
 
 static int cmd_version(const struct shell *shell, size_t argc, char **argv)
 {
@@ -45,20 +45,21 @@ static int cmd_stats(const struct shell *shell, size_t argc, char **argv)
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
 	if (err != 0) {
+		shell_error(shell, "Router unavailable (%d)", err);
 		return err;
 	}
 	for (enum comm_port i = COMM_PORT_ETH; i < COMM_PORT_COUNT; i++) {
 		const struct comm_port_stats *s = &snapshot.ports[i].stats;
 
 		shell_print(shell, "%s rx=%llu rx_bytes=%llu dispatched=%llu rx_drop=%llu "
-			    "invalid=%llu unsupported=%llu ingress_full=%llu",
+				    "invalid=%llu unsupported=%llu ingress_full=%llu",
 			    comm_port_name(i), (unsigned long long)s->rx_messages,
 			    (unsigned long long)s->rx_bytes, (unsigned long long)s->rx_dispatched,
 			    (unsigned long long)s->rx_dropped,
 			    (unsigned long long)s->validation_errors,
 			    (unsigned long long)s->unsupported, (unsigned long long)s->ingress_full);
-		shell_print(shell, "  queued=%llu tx=%llu tx_bytes=%llu tx_drop=%llu "
-			    "tx_full=%llu tx_error=%llu tx_purged=%llu",
+		shell_print(shell, "  tx_enqueued=%llu tx=%llu tx_bytes=%llu tx_drop=%llu "
+				    "tx_full=%llu tx_error=%llu tx_purged=%llu",
 			    (unsigned long long)s->tx_enqueued, (unsigned long long)s->tx_messages,
 			    (unsigned long long)s->tx_bytes, (unsigned long long)s->tx_dropped,
 			    (unsigned long long)s->tx_full, (unsigned long long)s->tx_errors,
@@ -82,6 +83,7 @@ static int cmd_enable(const struct shell *shell, size_t argc, char **argv)
 	enabled = strcmp(argv[2], "on") == 0;
 	err = comm_router_set_enabled(port, enabled);
 	if (err != 0) {
+		shell_error(shell, "Router unavailable (%d)", err);
 		return err;
 	}
 	LOG_INF("Port %s administrative enable=%u (RAM only)", comm_port_name(port), enabled);

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Package firmware build artifacts and SHA-256 checksums for a tagged release."""
 import argparse
 import hashlib
