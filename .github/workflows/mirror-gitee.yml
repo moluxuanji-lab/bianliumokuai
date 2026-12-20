@@ -17,13 +17,28 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  preflight:
+    name: Check mirror configuration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      configured: ${{ steps.check.outputs.configured }}
+    steps:
+      # The secret is only compared with the empty string; its value never leaves this step.
+      - id: check
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+        run: echo "configured=$([[ -n "${GITEE_TOKEN:-}" ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
   mirror:
-    if: github.repository == 'moluxuanji-lab/bianliumokuai'
+    needs: preflight
+    # Skipped, not failed, until the repository secret is configured.
+    if: github.repository == 'moluxuanji-lab/bianliumokuai' && needs.preflight.outputs.configured == 'true'
     name: Sync main and tags to Gitee
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: refs/heads/main
           fetch-depth: 0
@@ -61,3 +76,15 @@ jobs:
           timeout --kill-after=10s 45s "${git_http[@]}" push --dry-run --porcelain --tags "$target" HEAD:refs/heads/main
           echo "Pushing main and tags without force"
           timeout --kill-after=10s 5m "${git_http[@]}" push --progress --porcelain --tags "$target" HEAD:refs/heads/main
+
+          # A push that silently skipped a tag must not look like success.
+          echo "Verifying that every tag reached Gitee"
+          remote_tags="$("${git_http[@]}" ls-remote --tags "$target")"
+          missing=0
+          while read -r tag; do
+            if ! grep -q "refs/tags/${tag}\$" <<<"$remote_tags"; then
+              echo "::error::tag ${tag} is missing on Gitee"
+              missing=1
+            fi
+          done < <(git tag -l)
+          exit "$missing"
