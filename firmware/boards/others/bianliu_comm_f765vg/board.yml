@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later
 board:
   name: bianliu_comm_f765vg
   full_name: Bianliu STM32F765VG Communication Board

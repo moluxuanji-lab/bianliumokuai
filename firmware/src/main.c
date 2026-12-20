@@ -1,10 +1,10 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <router.h>
 
-LOG_MODULE_REGISTER(comm_main, LOG_LEVEL_INF);
+LOG_MODULE_REGISTER(comm_main);
 
 static const struct gpio_dt_spec led = GPIO_DT_SPEC_GET(DT_ALIAS(led0), gpios);
 static const struct gpio_dt_spec usb_power =
@@ -39,8 +39,13 @@ int main(void)
 		LOG_ERR("Router initialization failed");
 		fault = true;
 	}
-	LOG_INF("Bianliu %s: ready; physical communication links disabled", COMM_APP_VERSION);
-	LOG_INF("USB VBUS disabled; RS485 DE inactive; D6 indicates degraded mode");
+	if (fault) {
+		LOG_ERR("Bianliu %s: initialization fault; D6 blinks at 4 Hz", COMM_APP_VERSION);
+	} else {
+		LOG_INF("Bianliu %s: ready; physical communication links disabled",
+			COMM_APP_VERSION);
+		LOG_INF("USB VBUS disabled; RS485 DE inactive; D6 indicates degraded mode");
+	}
 	while (true) {
 		if (led_ready) {
 			led_on = !led_on;
@@ -52,5 +57,4 @@ int main(void)
 		}
 		k_sleep(K_MSEC(fault ? 125 : 500));
 	}
-	return 0;
 }
