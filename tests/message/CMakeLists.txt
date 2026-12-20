@@ -1,5 +1,13 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later
 cmake_minimum_required(VERSION 3.20.0)
+
+# Keep Zephyr's toolchain capability cache inside the project. Without this the
+# cache falls back to <ZEPHYR_BASE>/.cache, which is the read-only Zephyr workspace.
+if(NOT DEFINED USER_CACHE_DIR)
+  set(USER_CACHE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../build/test-cache" CACHE PATH
+      "Zephyr user cache directory")
+endif()
+
 set(KCONFIG_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../../firmware/Kconfig)
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(bianliu_comm_message_tests LANGUAGES C)
