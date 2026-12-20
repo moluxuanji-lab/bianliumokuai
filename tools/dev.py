@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Discover tools, build or clean firmware and desktop targets, and run repository checks."""
 import argparse
 import json
@@ -13,8 +13,29 @@ ROOT = Path(__file__).resolve().parents[1]
 FIRMWARE = ROOT / "firmware"
 DESKTOP = ROOT / "desktop"
 BUILD = ROOT / "build"
+# Machine-specific tool paths belong in this untracked file, never in the repository.
+LOCAL_TOOLS = ROOT / ".bianliu.local.json"
 EXPECTED_ZEPHYR = "4.5.1"
+QT_VERSION = "6.12.0"
 DESKTOP_PROFILES = {"Debug": "debug", "Release": "release"}
+DESKTOP_ACTIONS = {"desktop", "desktop-rebuild", "desktop-clean", "desktop-test"}
+FIRMWARE_TEST_SUITES = ("tests/message", "tests/router")
+FIRMWARE_TEST_PLATFORM = "qemu_x86"
+# twister on Windows drains the QEMU console at roughly 60 B/s; see test_firmware().
+WINDOWS_TEST_TIMEOUT_MULTIPLIER = 6
+
+
+def load_local_tools():
+    """Read the optional per-machine tool paths; a broken file is reported, not ignored."""
+    if not LOCAL_TOOLS.is_file():
+        return {}
+    try:
+        local = json.loads(LOCAL_TOOLS.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise SystemExit(f"Cannot read {LOCAL_TOOLS}: {exc}") from None
+    if not isinstance(local, dict):
+        raise SystemExit(f"{LOCAL_TOOLS} must contain a JSON object")
+    return local
 
 
 def first_path(env_name, choices, marker=None):
@@ -47,37 +68,37 @@ def zephyr_version(zephyr_base):
     return ".".join(values.get(key, "") for key in ("VERSION_MAJOR", "VERSION_MINOR", "PATCHLEVEL"))
 
 
-def find_tools():
-    qt_root = os.environ.get("BIANLIU_QT_ROOT") or "C:/Qt"
+def find_tools(local=None):
+    """Locate every tool. An environment variable wins, then the local file, then a default."""
+    if local is None:
+        local = load_local_tools()
+    qt_root = os.environ.get("BIANLIU_QT_ROOT") or local.get("qtRoot") or "C:/Qt"
     zephyr_base = first_path(
         "BIANLIU_ZEPHYR_BASE",
-        [os.environ.get("ZEPHYR_BASE"),
-         "C:/Users/JINGJINGPENG/zephyr_workspace/zephyrproject/deps/zephyr"],
+        [os.environ.get("ZEPHYR_BASE"), local.get("zephyrBase")],
         "VERSION",
     )
     sdk_root = first_path(
         "BIANLIU_SDK_ROOT",
-        [os.environ.get("ZEPHYR_SDK_INSTALL_DIR"), "C:/Users/JINGJINGPENG/zephyr-sdk-1.0.1"],
+        [os.environ.get("ZEPHYR_SDK_INSTALL_DIR"), local.get("sdk")],
         "gnu/arm-zephyr-eabi/bin",
     )
-    env_script = first_path(
-        "BIANLIU_ENV_SCRIPT", ["C:/Users/JINGJINGPENG/.zinstaller/env.ps1"]
-    )
+    env_script = first_path("BIANLIU_ENV_SCRIPT", [local.get("envScript")])
     qt = first_path(
         "BIANLIU_QT_DIR",
-        [os.environ.get("QT_ROOT_DIR"), f"{qt_root}/6.12.0/mingw_64"],
+        [os.environ.get("QT_ROOT_DIR"), local.get("qt"), f"{qt_root}/{QT_VERSION}/mingw_64"],
     )
     cmake = first_path(
         "BIANLIU_CMAKE",
-        [f"{qt_root}/Tools/CMake_64/bin/cmake.exe", shutil.which("cmake")],
+        [local.get("cmake"), f"{qt_root}/Tools/CMake_64/bin/cmake.exe", shutil.which("cmake")],
     )
     ninja = first_path(
         "BIANLIU_NINJA",
-        [f"{qt_root}/Tools/Ninja/ninja.exe", shutil.which("ninja")],
+        [local.get("ninja"), f"{qt_root}/Tools/Ninja/ninja.exe", shutil.which("ninja")],
     )
     mingw = first_path(
         "BIANLIU_MINGW_BIN",
-        [f"{qt_root}/Tools/mingw1510_64/bin"],
+        [local.get("mingw"), f"{qt_root}/Tools/mingw1510_64/bin"],
         "g++.exe",
     )
     return {
@@ -90,6 +111,7 @@ def find_tools():
         "ninja": ninja,
         "mingw": mingw,
         "python": sys.executable,
+        "localToolsFile": str(LOCAL_TOOLS) if LOCAL_TOOLS.is_file() else "",
     }
 
 
@@ -105,7 +127,10 @@ def need(tools, *names):
     }
     for name in names:
         if not tools.get(name):
-            sys.exit(f"Missing {name}; set {hints.get(name, name)} or run tools/dev.py doctor")
+            sys.exit(
+                f"Missing {name}; set {hints.get(name, name)} or put it in {LOCAL_TOOLS.name}, "
+                "or run tools/dev.py doctor"
+            )
 
 
 def run(command, env=None, cwd=ROOT):
@@ -127,29 +152,60 @@ def firmware_env(tools):
     return env
 
 
-def build_firmware(tools):
-    need(tools, "zephyrBase", "sdk")
+def zephyr_process_env():
+    """Child-process environment that keeps west from writing into the Zephyr workspace."""
+    env = os.environ.copy()
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env["GIT_OPTIONAL_LOCKS"] = "0"
+    return env
+
+
+def powershell_quote(value):
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def run_with_west(tools, west_arguments):
+    """Run `west <arguments>` in the Zephyr environment.
+
+    On Windows west normally comes from the optional environment script; the
+    execution-policy override applies to this one powershell.exe process only.
+    """
+    command = ["west", *west_arguments]
+    if os.name == "nt" and tools.get("envScript"):
+        code = f". {powershell_quote(tools['envScript'])} | Out-Null; "
+        code += subprocess.list2cmdline(command)
+        return run(
+            ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", code],
+            env=zephyr_process_env(),
+        )
+    if not shutil.which("west"):
+        sys.exit("Missing west on PATH; set BIANLIU_ENV_SCRIPT or install west")
+    return run(command, env=firmware_env(tools))
+
+
+def check_zephyr_version(tools):
+    need(tools, "zephyrBase")
     if tools.get("zephyrVersion") != EXPECTED_ZEPHYR:
         sys.exit(
             f"Expected Zephyr {EXPECTED_ZEPHYR}, found {tools.get('zephyrVersion') or 'unknown'}; "
             "set BIANLIU_ZEPHYR_BASE or ZEPHYR_BASE"
         )
+
+
+def build_firmware(tools):
+    check_zephyr_version(tools)
+    need(tools, "sdk")
     script = Path(__file__).with_name("build_firmware.py")
     if os.name == "nt" and tools.get("envScript"):
-        def quote(value):
-            return "'" + str(value).replace("'", "''") + "'"
-
         code = (
-            f". {quote(tools['envScript'])} | Out-Null; "
-            f"& {quote(sys.executable)} -B {quote(script)} "
-            f"--zephyr-base {quote(tools['zephyrBase'])} --sdk {quote(tools['sdk'])}"
+            f". {powershell_quote(tools['envScript'])} | Out-Null; "
+            f"& {powershell_quote(sys.executable)} -B {powershell_quote(script)} "
+            f"--zephyr-base {powershell_quote(tools['zephyrBase'])} "
+            f"--sdk {powershell_quote(tools['sdk'])}"
         )
-        env = os.environ.copy()
-        env["PYTHONDONTWRITEBYTECODE"] = "1"
-        env["GIT_OPTIONAL_LOCKS"] = "0"
         return run(
             ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", code],
-            env=env,
+            env=zephyr_process_env(),
         )
     return run(
         [
@@ -158,6 +214,28 @@ def build_firmware(tools):
         ],
         env=firmware_env(tools),
     )
+
+
+def test_firmware(tools):
+    """Build and run every Zephyr module test with twister under QEMU."""
+    check_zephyr_version(tools)
+    need(tools, "sdk")
+    arguments = ["twister"]
+    for suite in FIRMWARE_TEST_SUITES:
+        arguments += ["-T", suite]
+    # Short junction-linked build paths keep Windows below the MAX_PATH limit.
+    arguments += [
+        "-p", FIRMWARE_TEST_PLATFORM, "--outdir", "build/twister-out", "--short-build-path",
+    ]
+    if os.name == "nt":
+        # twister's Windows handler reads the QEMU console one byte at a time from a
+        # thread that competes with its own polling loop, so about 5 KiB of ztest output
+        # takes over a minute to arrive although the suite itself runs in seconds. One
+        # suite at a time halves that, and the timeout must cover the slower drain.
+        arguments += [
+            "--jobs", "1", "--timeout-multiplier", str(WINDOWS_TEST_TIMEOUT_MULTIPLIER),
+        ]
+    return run_with_west(tools, arguments)
 
 
 def desktop_env(tools):
@@ -273,15 +351,8 @@ def clean_desktop(profile, desktop=DESKTOP, root=ROOT):
 
 
 def run_tests():
-    env = os.environ.copy()
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
-    return run(
-        [
-            sys.executable, "-B", "-W", "error", "-m", "unittest", "discover",
-            "-s", str(ROOT / "tools"), "-p", "test_*.py", "-v",
-        ],
-        env=env,
-    )
+    return run([sys.executable, "-B", "-W", "error", "-m", "unittest", "discover",
+                "-s", str(ROOT / "tools"), "-p", "test_*.py", "-v"], env=zephyr_process_env())
 
 
 def main():
@@ -289,15 +360,21 @@ def main():
     parser.add_argument(
         "action",
         choices=[
-            "doctor", "init", "firmware", "firmware-rebuild", "firmware-clean",
+            "doctor", "init", "firmware", "firmware-rebuild", "firmware-clean", "test-firmware",
             "desktop", "desktop-rebuild", "desktop-clean", "desktop-test", "test",
         ],
     )
-    parser.add_argument("--profile", choices=tuple(DESKTOP_PROFILES), default="Debug")
-    parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("--profile", choices=tuple(DESKTOP_PROFILES),
+                        help="desktop build profile; desktop actions only")
+    parser.add_argument("--jobs", type=int,
+                        help="parallel desktop build jobs, 1 to 32; desktop actions only")
     args = parser.parse_args()
-    if not 1 <= args.jobs <= 32:
+    if args.action not in DESKTOP_ACTIONS and (args.profile is not None or args.jobs is not None):
+        parser.error("--profile and --jobs only apply to desktop actions")
+    if args.jobs is not None and not 1 <= args.jobs <= 32:
         parser.error("--jobs must be between 1 and 32")
+    profile = args.profile or "Debug"
+    jobs = args.jobs if args.jobs is not None else 4
     tools = find_tools()
     action = args.action
     if action == "doctor":
@@ -305,8 +382,7 @@ def main():
         return 0
     if action == "init":
         need(tools, "zephyrBase", "sdk")
-        if tools.get("zephyrVersion") != EXPECTED_ZEPHYR:
-            sys.exit(f"Expected Zephyr {EXPECTED_ZEPHYR}, found {tools.get('zephyrVersion') or 'unknown'}")
+        check_zephyr_version(tools)
         print("工具环境检查通过；无需生成本地别名。")
         return 0
     if action == "firmware":
@@ -317,16 +393,18 @@ def main():
     if action == "firmware-clean":
         print("Clean firmware:", clean_firmware())
         return 0
+    if action == "test-firmware":
+        return test_firmware(tools)
     if action == "desktop":
-        return build_desktop(tools, args.profile, args.jobs)
+        return build_desktop(tools, profile, jobs)
     if action == "desktop-rebuild":
-        print(f"Clean desktop ({args.profile}):", clean_desktop(args.profile))
-        return build_desktop(tools, args.profile, args.jobs)
+        print(f"Clean desktop ({profile}):", clean_desktop(profile))
+        return build_desktop(tools, profile, jobs)
     if action == "desktop-clean":
-        print(f"Clean desktop ({args.profile}):", clean_desktop(args.profile))
+        print(f"Clean desktop ({profile}):", clean_desktop(profile))
         return 0
     if action == "desktop-test":
-        return test_desktop(tools, args.profile)
+        return test_desktop(tools, profile)
     if action == "test":
         return run_tests()
     return 0

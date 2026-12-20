@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Offline tests for tools/build_firmware.py Workbench-compatible build parameters."""
 import json
 import os
@@ -6,12 +6,14 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import build_firmware
+import release
 
 
 class WorkbenchConfig(unittest.TestCase):
@@ -121,6 +123,59 @@ class CommandsAndEnvironment(unittest.TestCase):
             )
             with self.assertRaises(RuntimeError):
                 build_firmware.size_tool_for(sdk / "missing")
+
+
+class WarningsLayoutAndVersion(unittest.TestCase):
+    def test_every_tool_warning_format_is_detected(self):
+        reported = [
+            "warning: attempt to assign the value 'y' to the undefined symbol FOO",
+            "C:/src/main.c:42:5: warning: unused variable 'x' [-Wunused-variable]",
+            "CMake Warning (dev) at CMakeLists.txt:5 (message):",
+            "CMake Deprecation Warning at deps/zephyr/CMakeLists.txt:1 (cmake_minimum_required):",
+            "build/zephyr/zephyr.dts:214.5-12: Warning (ranges_format): empty ranges",
+            "ninja: warning: multiple rules generate",
+        ]
+        quiet = [
+            "[12/198] Building C object CMakeFiles/app.dir/src/main.c.obj",
+            "-- Cache files will be written to: C:/proj/firmware/build/workbench-cache",
+            "ninja: no work to do.",
+            "-- Configuring done (5.0s)",
+        ]
+
+        self.assertEqual(build_firmware.find_warnings("\n".join(reported + quiet)), reported)
+        self.assertEqual(build_firmware.find_warnings("\n".join(quiet)), [])
+
+    def test_build_report_version_comes_from_the_release_parser(self):
+        self.assertEqual(build_firmware.app_version(), release.project_version())
+        with patch.object(release, "project_version", side_effect=SystemExit(1)):
+            with self.assertRaises(SystemExit):
+                build_firmware.app_version()
+
+    def test_layout_guard_protects_the_zephyr_workspace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            workspace = base / "ws"
+            zephyr_base = workspace / "deps" / "zephyr"
+            zephyr_base.mkdir(parents=True)
+            (workspace / ".west").mkdir()
+            outside_app = base / "project" / "firmware"
+            outside_app.mkdir(parents=True)
+            inside_app = workspace / "project" / "firmware"
+            inside_app.mkdir(parents=True)
+
+            with patch.dict(os.environ, {}, clear=True):
+                build_firmware.check_layout(zephyr_base, app=outside_app)
+                with self.assertRaises(RuntimeError):
+                    build_firmware.check_layout(zephyr_base, app=inside_app)
+                # Zephyr itself nested inside the application is refused as well.
+                with self.assertRaises(RuntimeError):
+                    build_firmware.check_layout(outside_app, app=outside_app)
+            with patch.dict(os.environ, {"BIANLIU_READONLY_ROOT": str(base / "project")}):
+                with self.assertRaises(RuntimeError):
+                    build_firmware.check_layout(zephyr_base, app=outside_app)
+            with self.assertRaises(RuntimeError):
+                build_firmware.check_layout(zephyr_base, app=outside_app,
+                                            readonly_root=base / "project")
 
 
 if __name__ == "__main__":

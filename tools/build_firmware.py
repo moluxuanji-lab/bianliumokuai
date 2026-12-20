@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Build firmware with the active Workbench build configuration and verify firmware size."""
 import argparse
 import json
@@ -12,12 +12,19 @@ import sys
 import threading
 import time
 
+import release
+
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "firmware"
 DEFAULT_CONFIG_NAME = "primary"
 DEFAULT_BOARD = "bianliu_comm_f765vg"
 EXPECTED_ZEPHYR = "4.5.1"
+# Kconfig prints "warning: ...", GCC prefixes each diagnostic with
+# "file:line:column: warning:", dtc prints "Warning (check_name): ..." and CMake
+# prints "CMake Warning at ..." or "CMake Deprecation Warning at ...".
+WARNING_PATTERN = re.compile(
+    r"\bwarning:|CMake\s+(?:Deprecation\s+)?Warning|(?<![\w-])Warning\s*\(")
 
 
 def load_workbench_config(app=APP):
@@ -74,8 +81,28 @@ def build_env(zephyr_base, sdk):
 def west_executable():
     executable = shutil.which("west") or shutil.which("west.exe")
     if not executable:
-        raise RuntimeError("Cannot find west on PATH; source .zinstaller/env.ps1 or install west")
+        raise RuntimeError(
+            "Cannot find west on PATH; source the Zephyr environment script "
+            "(BIANLIU_ENV_SCRIPT) or install west"
+        )
     return executable
+
+
+def find_warnings(output):
+    """Return every build-output line that reports a warning in any tool's format."""
+    return [line for line in output.splitlines() if WARNING_PATTERN.search(line)]
+
+
+def check_layout(zephyr_base, app=APP, readonly_root=None):
+    """Refuse a layout that puts the application, its build tree or Zephyr itself
+    inside the protected area: BIANLIU_READONLY_ROOT if given, otherwise the west
+    workspace that owns zephyr_base, otherwise zephyr_base itself."""
+    zephyr_base = Path(zephyr_base).resolve()
+    app = Path(app).resolve()
+    root = readonly_root or os.environ.get("BIANLIU_READONLY_ROOT")
+    protected = Path(root).resolve() if root else (west_workspace(zephyr_base) or zephyr_base)
+    if app.is_relative_to(protected) or zephyr_base.is_relative_to(app):
+        raise RuntimeError("Application/build must be outside the read-only Zephyr workspace")
 
 
 def cached_board(build_dir):
@@ -167,13 +194,8 @@ def size_tool_for(sdk):
 
 
 def app_version():
-    header = APP / "include" / "router.h"
-    try:
-        text = header.read_text(encoding="utf-8")
-    except OSError:
-        return "0.1.0"
-    match = re.search(r'#define\s+COMM_APP_VERSION\s+"([^"]+)"', text)
-    return match.group(1) if match else "0.1.0"
+    """The same parser release.py uses, so the build report and a release can never disagree."""
+    return release.project_version(ROOT)
 
 
 def build_firmware(zephyr_base, sdk):
@@ -191,8 +213,11 @@ def build_firmware(zephyr_base, sdk):
     command[0] = west_executable()
     env = build_env(zephyr_base, sdk)
     output = run(command, env=env)
-    if re.search(r"^warning:", output, re.M | re.I):
-        raise RuntimeError("Build emitted a warning; inspect the output above")
+    warnings = find_warnings(output)
+    if warnings:
+        raise RuntimeError(
+            f"Build emitted {len(warnings)} warning line(s); inspect the output above. "
+            f"First: {warnings[0].strip()}")
     image = build_dir / "zephyr"
     size_output = run([size_tool_for(sdk), image / "zephyr.elf"], env=env)
     numbers = re.search(r"^\s*(\d+)\s+(\d+)\s+(\d+)\s+\d+\s+[0-9a-f]+\s+", size_output, re.M)
@@ -220,12 +245,8 @@ def main():
     parser.add_argument("--zephyr-base", type=Path, required=True)
     parser.add_argument("--sdk", type=Path, required=True)
     args = parser.parse_args()
-    source_workspace = args.zephyr_base.resolve().parents[1]
-    readonly_root = Path(os.environ.get("BIANLIU_READONLY_ROOT", "C:/Users/JINGJINGPENG/zephyr_workspace")).resolve()
-    if (APP.is_relative_to(readonly_root) or APP.is_relative_to(source_workspace)
-            or args.zephyr_base.resolve().is_relative_to(APP)):
-        raise RuntimeError("Application/build must be outside the read-only Zephyr workspace")
-    if (args.zephyr_base / "VERSION").read_text().splitlines()[:3] != [
+    check_layout(args.zephyr_base)
+    if (args.zephyr_base / "VERSION").read_text(encoding="utf-8").splitlines()[:3] != [
         "VERSION_MAJOR = 4", "VERSION_MINOR = 5", "PATCHLEVEL = 1",
     ]:
         raise RuntimeError("This application baseline requires Zephyr 4.5.1")
