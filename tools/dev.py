@@ -247,7 +247,8 @@ def verify_twister_report(path, expected_suites=FIRMWARE_TEST_SCENARIOS):
                 problems.append(f"{suite.get('name')}/{case.get('identifier')}: "
                                 f"{case.get('status')} ({case.get('reason')})")
     if not executed:
-        problems.insert(0, "no test case executed")
+        problems.insert(0, "no test case executed (twister only builds the tests when it cannot "
+                           "find the simulator on PATH)")
     if problems:
         sys.exit("Firmware tests did not all run and pass:\n  " + "\n  ".join(problems))
 

@@ -52,10 +52,9 @@ jobs:
       - name: Record checked-out commits
         run: echo "head=${{ github.event.pull_request.head.sha || github.sha }} checked_out=$GITHUB_SHA event=$GITHUB_EVENT_NAME ref=$GITHUB_REF"
       - name: Install build tools
-        # libsdl2 is a runtime dependency of the QEMU shipped in the Zephyr SDK.
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake ninja-build wget xz-utils libsdl2-2.0-0
+          sudo apt-get install -y --no-install-recommends cmake ninja-build wget xz-utils
       - name: Initialize Zephyr 4.5.1 workspace
         # Zephyr's Python requirements come first: west update imports them.
         run: |
@@ -97,12 +96,16 @@ jobs:
           tar -xf toolchain_gnu_linux-x86_64_x86_64-zephyr-elf.tar.xz -C "$sdk_root/gnu"
           "$sdk_root/setup.sh" -t arm-zephyr-eabi -t x86_64-zephyr-elf -h
           echo "BIANLIU_SDK_ROOT=$sdk_root" >> "$GITHUB_ENV"
-          # CMake uses exactly the QEMU copy that was verified above ...
-          echo "QEMU_BIN_PATH=$sdk_root/hosttools/qemu" >> "$GITHUB_ENV"
+          # The host tools installer unpacks a Yocto-style sysroot under hosttools/; its
+          # binaries carry their own libraries. Running one proves the install works.
+          qemu_bin="$sdk_root/hosttools/sysroots/x86_64-pokysdk-linux/usr/bin"
+          "$qemu_bin/qemu-system-i386" --version
+          # CMake is pointed at exactly this copy ...
+          echo "QEMU_BIN_PATH=$qemu_bin" >> "$GITHUB_ENV"
           # ... and twister must also find it on PATH. It looks QEMU up with
           # shutil.which() and, finding none, only builds the tests while still
           # exiting 0.
-          echo "$sdk_root/hosttools/qemu" >> "$GITHUB_PATH"
+          echo "$qemu_bin" >> "$GITHUB_PATH"
       - name: Build firmware
         run: python -B tools/dev.py firmware
       - name: Run firmware unit tests under QEMU

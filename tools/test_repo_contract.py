@@ -66,7 +66,9 @@ class RepositoryContract(unittest.TestCase):
         self.assertLess(workflow.index("python -m pip install -r"),
                         workflow.index("west update --narrow"))
         # twister looks QEMU up on PATH and, finding none, only builds the tests.
-        self.assertIn('echo "$sdk_root/hosttools/qemu" >> "$GITHUB_PATH"', workflow)
+        self.assertIn('echo "$qemu_bin" >> "$GITHUB_PATH"', workflow)
+        self.assertIn('qemu_bin="$sdk_root/hosttools/sysroots/x86_64-pokysdk-linux/usr/bin"',
+                      workflow)
         # Every job is bounded and prints which commit it actually checked out.
         self.assertEqual(workflow.count("timeout-minutes:"), workflow.count("runs-on:"))
         self.assertEqual(workflow.count("checked_out=$GITHUB_SHA"), workflow.count("runs-on:"))
