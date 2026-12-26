@@ -1,9 +1,0 @@
-QWidget[fqw="TabWidget"],
-QWidget[fqw="TabBar"] {
-    border: none;
-    background: transparent;
-}
-
-QWidget[fqw="TabBar"] QWidget#view {
-    background-color: transparent;
-}

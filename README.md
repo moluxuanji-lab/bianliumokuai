@@ -2,7 +2,7 @@
 
 基于 Zephyr 4.5.1 的独立应用。首轮包含 STM32F765VG 板级启动配置、统一消息编解码、六口路由内核。**实板尚未验证，六个物理通信接口均未启动。**
 
-自有代码采用 GPL-3.0-or-later；`desktop/` 为 FluentHMI-Studio（GPL-3.0）上游源码，第三方代码沿用各自目录或源文件中的许可证声明。
+自有代码采用 GPL-3.0-or-later；`desktop/` 基于 GitHub 社区组件库 ElaWidgetTools（MIT License），第三方代码沿用各自目录或源文件中的许可证声明。
 
 ## 目录结构
 
@@ -12,7 +12,7 @@
 | `firmware/` | Zephyr 固件应用（板级定义、`src/`、`include/`、构建脚本） |
 | `tests/` | 按模块组织的测试源（当前：`message`、`router`） |
 | `tools/` | 开发入口、构建清理、发布打包与工具回归测试 |
-| `desktop/` | Qt 上位机源码（FluentHMI-Studio，见 `desktop/UPSTREAM.md`） |
+| `desktop/` | Qt 上位机源码（ElaWidgetTools 空窗口工程，见 `desktop/UPSTREAM.md`） |
 
 ## 分支模型
 

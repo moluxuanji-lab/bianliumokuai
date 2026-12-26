@@ -98,7 +98,7 @@ jobs:
           modules: qtserialport
           cache: true
       - name: Configure desktop
-        run: cmake -S desktop -B build/desktop-ci -G Ninja -DCMAKE_BUILD_TYPE=Release -DFHMI_BUILD_TESTS=ON
+        run: cmake -S desktop -B build/desktop-ci -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
       - name: Build desktop
         run: cmake --build build/desktop-ci --parallel
       - name: Test desktop

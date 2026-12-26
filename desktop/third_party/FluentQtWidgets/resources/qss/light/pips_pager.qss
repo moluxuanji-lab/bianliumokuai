@@ -1,6 +1,0 @@
-QWidget[fqw="PipsPager"],
-QToolButton[fqw="PipsPagerDot"],
-QToolButton[fqw="PipsPagerScrollButton"] {
-    border: none;
-    background-color: transparent;
-}

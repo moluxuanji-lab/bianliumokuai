@@ -1,11 +1,19 @@
 # 上游来源
 
-本目录为 Qt 上位机源码，基于 FluentHMI-Studio（GPL-3.0）：
+本目录桌面端基于 GitHub 社区组件库 **ElaWidgetTools**（MIT License）构建最小空窗口工程：
 
-- 上游仓库：https://github.com/txp666/FluentHMI-Studio
-- 上游提交：`3843dbc11badc960bc8ca0abd819f4c92b22d6fd`
-- 固化时间：2026-12-18
-- 子模块内容已作为普通文件随源码纳入本仓库，未保留嵌套 `.git`：
-  - `third_party/FluentQtWidgets`：https://github.com/txp666/FluentQtWidgets @ `630b78a3b3f57fbf8bfff283fb8856a3a6e7b18a`
-  - `third_party/snap7`：https://github.com/davenardella/snap7 @ `30f37da3114024a71ba93f7fd855c680b97a406f`
-- 修改说明：仅去除嵌套 `.git` 元数据、将子模块内容作为普通文件纳入，并在 `desktop/.gitignore` 末尾追加保留 `third_party/snap7/build/` 的例外规则；其余上游源码未修改。后续针对本项目的上位机改动直接在本目录进行。
+- 上游仓库：https://github.com/Liniyous/ElaWidgetTools
+- 上游提交：`d4893194681999b76f03769ff5e49ffd8d17469c`
+- 引入时间：2026-12-27
+- 存放路径：`third_party/ElaWidgetTools`
+- 许可证：MIT（见 `third_party/ElaWidgetTools/LICENSE`）
+
+## 引入说明
+
+- 已清空原 `FluentHMI-Studio` 相关源码、第三方库、示例与资源文件。
+- 已以普通文件形式纳入 `Liniyous/ElaWidgetTools` 源码，并移除嵌套 `.git` 目录。
+- `desktop/CMakeLists.txt` 直接 `add_subdirectory(third_party/ElaWidgetTools/ElaWidgetTools)`，绕过上游根 `CMakeLists.txt` 中硬编码的 `QT_SDK_DIR` 和旧版 Qt 上限检查（`< 6.7.0`），避免修改上游 CMake 文件。
+- 针对本机 Qt 6.12.0 + MinGW 15.1.0 的最小兼容修改（3 处）：
+  1. `ElaWidgetTools/private/ElaAppBarPrivate.h`：补充 `#include <QPoint>`。
+  2. `ElaWidgetTools/private/ElaThemePrivate.cpp`：补充 `#include <QIODevice>`。
+  3. 27 个 `.cpp` 文件中 50 处 `QChar(<ElaIconType::IconName>)` 显式改为 `QChar(static_cast<ushort>(...))`，以适配 Qt 6.9+ 收紧后的 `QChar` 模板构造函数。

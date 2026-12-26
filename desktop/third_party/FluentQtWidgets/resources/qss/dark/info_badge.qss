@@ -1,6 +1,0 @@
-QLabel[fqw="InfoBadge"],
-QLabel[fqw="DotInfoBadge"],
-QLabel[fqw="IconInfoBadge"] {
-    padding: 1px 3px 1px 3px;
-    color: black;
-}
