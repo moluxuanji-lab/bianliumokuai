@@ -1,0 +1,4174 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>变流模块通讯板上位机 · 交互式原型 (SIMULATED)</title>
+<style>
+/* ============================================================================
+ * 视觉系统：1:1 对齐 desktop/third_party/ElaWidgetTools (ElaThemePrivate.cpp)
+ * WinUI 3 Fluent Light / Dark 双主题色表，零外部依赖
+ * ============================================================================ */
+:root,
+html[data-theme="light"] {
+  --bg-window: #F3F3F3;
+  --bg-mica: linear-gradient(135deg, #EEF3FA 0%, #F3F3F3 48%, #F4F1F8 100%);
+  --bg-flyout: #F9F9F9;
+  --bg-card: rgba(255, 255, 255, 0.78);
+  --bg-card-solid: #FFFFFF;
+  --bg-control: rgba(255, 255, 255, 0.70);
+  --bg-control-hover: rgba(249, 249, 249, 0.50);
+  --bg-control-pressed: rgba(249, 249, 249, 0.30);
+  --bg-control-disabled: rgba(249, 249, 249, 0.30);
+  --bg-input-focus: #FFFFFF;
+  --bg-subtle-hover: rgba(0, 0, 0, 0.045);
+  --bg-subtle-pressed: rgba(0, 0, 0, 0.025);
+  --bg-nav: rgba(243, 243, 243, 0.72);
+  --bg-appbar: rgba(243, 243, 243, 0.85);
+  --bg-terminal: #181A1F;
+  --fg-terminal: #E2E6ED;
+  --border-subtle: rgba(0, 0, 0, 0.08);
+  --border-divider: rgba(0, 0, 0, 0.14);
+  --border-strong: rgba(0, 0, 0, 0.42);
+  --border-card: rgba(0, 0, 0, 0.07);
+  --text-primary: rgba(0, 0, 0, 0.895);
+  --text-secondary: rgba(0, 0, 0, 0.62);
+  --text-disabled: rgba(0, 0, 0, 0.36);
+  --text-on-accent: #FFFFFF;
+  --accent: #0067C0;
+  --accent-hover: rgba(0, 103, 192, 0.90);
+  --accent-pressed: rgba(0, 103, 192, 0.80);
+  --accent-soft: rgba(0, 103, 192, 0.10);
+  --ok: #0F7B0F;
+  --ok-bg: #DFF6DD;
+  --warn: #9D5D00;
+  --warn-bg: #FFF4CE;
+  --err: #C42B1C;
+  --err-bg: #FDE7E9;
+  --info: #0067C0;
+  --info-bg: rgba(0, 103, 192, 0.11);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04), 0 0 0 1px var(--border-card);
+  --shadow-flyout: 0 8px 24px rgba(0, 0, 0, 0.14), 0 0 0 1px rgba(0, 0, 0, 0.08);
+  --topo-bg: #FAFBFC;
+  --topo-grid: rgba(0, 0, 0, 0.045);
+  --topo-wire: rgba(0, 0, 0, 0.16);
+}
+
+html[data-theme="dark"] {
+  --bg-window: #202020;
+  --bg-mica: linear-gradient(135deg, #1E242D 0%, #202020 50%, #232029 100%);
+  --bg-flyout: #2C2C2C;
+  --bg-card: rgba(255, 255, 255, 0.05);
+  --bg-card-solid: #2A2A2A;
+  --bg-control: rgba(255, 255, 255, 0.06);
+  --bg-control-hover: rgba(255, 255, 255, 0.085);
+  --bg-control-pressed: rgba(255, 255, 255, 0.03);
+  --bg-control-disabled: rgba(255, 255, 255, 0.04);
+  --bg-input-focus: rgba(30, 30, 30, 0.72);
+  --bg-subtle-hover: rgba(255, 255, 255, 0.06);
+  --bg-subtle-pressed: rgba(255, 255, 255, 0.04);
+  --bg-nav: rgba(32, 32, 32, 0.78);
+  --bg-appbar: rgba(32, 32, 32, 0.88);
+  --bg-terminal: #121417;
+  --fg-terminal: #E6EAF0;
+  --border-subtle: rgba(255, 255, 255, 0.075);
+  --border-divider: rgba(255, 255, 255, 0.10);
+  --border-strong: rgba(255, 255, 255, 0.50);
+  --border-card: rgba(255, 255, 255, 0.07);
+  --text-primary: #FFFFFF;
+  --text-secondary: rgba(255, 255, 255, 0.77);
+  --text-disabled: rgba(255, 255, 255, 0.36);
+  --text-on-accent: #000000;
+  --accent: #60CDFF;
+  --accent-hover: rgba(96, 205, 255, 0.90);
+  --accent-pressed: rgba(96, 205, 255, 0.80);
+  --accent-soft: rgba(96, 205, 255, 0.14);
+  --ok: #6CCB5F;
+  --ok-bg: #393D1B;
+  --warn: #FCE100;
+  --warn-bg: #433519;
+  --err: #FF99A4;
+  --err-bg: #442726;
+  --info: #60CDFF;
+  --info-bg: rgba(96, 205, 255, 0.14);
+  --shadow-card: 0 2px 6px rgba(0, 0, 0, 0.22), 0 0 0 1px var(--border-card);
+  --shadow-flyout: 0 10px 30px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.10);
+  --topo-bg: #181818;
+  --topo-grid: rgba(255, 255, 255, 0.04);
+  --topo-wire: rgba(255, 255, 255, 0.14);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-primary);
+  background: var(--bg-mica);
+  -webkit-font-smoothing: antialiased;
+}
+
+.mono {
+  font-family: "Cascadia Code", "Cascadia Mono", "Consolas", "Courier New", monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 滚动条 */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border-divider); border-radius: 999px; border: 2px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-thumb:hover { background: var(--text-disabled); background-clip: content-box; border: 2px solid transparent; }
+
+/* 整体窗口壳层 */
+.app-shell {
+  display: grid;
+  grid-template-rows: 46px 1fr 28px;
+  height: 100vh;
+  width: 100vw;
+  overflow: hidden;
+}
+
+/* ElaAppBar */
+.app-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 12px;
+  background: var(--bg-appbar);
+  border-bottom: 1px solid var(--border-subtle);
+  backdrop-filter: blur(20px);
+  z-index: 20;
+  user-select: none;
+}
+.app-bar-left, .app-bar-center, .app-bar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.app-bar-left { flex: 0 0 auto; }
+.app-bar-center { flex: 1 1 auto; justify-content: center; }
+.app-bar-right { flex: 0 0 auto; }
+
+.app-logo {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--text-on-accent);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.app-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.icon-btn {
+  width: 32px;
+  height: 30px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-primary);
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+.icon-btn:hover { background: var(--bg-subtle-hover); }
+.icon-btn:active { background: var(--bg-subtle-pressed); }
+
+/* D6 状态灯动画（FR-207 五态） */
+.d6-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--bg-control);
+  border: 1px solid var(--border-subtle);
+  font-size: 12px;
+  cursor: help;
+  white-space: nowrap;
+}
+.d6-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: #6b7280;
+}
+.d6-dot.normal { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+.d6-dot.degraded { background: var(--warn); animation: blink-1hz 1s steps(1, end) infinite; }
+.d6-dot.fault { background: var(--err); animation: blink-4hz 0.25s steps(1, end) infinite; }
+.d6-dot.upgrading { background: var(--accent); animation: blink-double 1.2s linear infinite; }
+.d6-dot.booting { background: var(--text-disabled); opacity: 0.35; }
+@keyframes blink-1hz { 0%, 49% { opacity: 1; box-shadow: 0 0 8px var(--warn); } 50%, 100% { opacity: 0.18; box-shadow: none; } }
+@keyframes blink-4hz { 0%, 49% { opacity: 1; box-shadow: 0 0 10px var(--err); } 50%, 100% { opacity: 0.15; box-shadow: none; } }
+@keyframes blink-double {
+  0%, 12%, 26%, 38% { opacity: 1; box-shadow: 0 0 9px var(--accent); }
+  13%, 25%, 39%, 100% { opacity: 0.18; box-shadow: none; }
+}
+
+/* 主体布局：NavigationBar + Content */
+.app-body {
+  display: grid;
+  grid-template-columns: 232px 1fr;
+  min-height: 0;
+  overflow: hidden;
+  transition: grid-template-columns 0.18s ease;
+}
+.app-body.nav-collapsed { grid-template-columns: 56px 1fr; }
+
+/* ElaNavigationBar */
+.nav-bar {
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-nav);
+  border-right: 1px solid var(--border-subtle);
+  padding: 8px 6px;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  user-select: none;
+}
+.nav-group-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  padding: 10px 10px 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.app-body.nav-collapsed .nav-group-label,
+.app-body.nav-collapsed .nav-text,
+.app-body.nav-collapsed .nav-badge,
+.app-body.nav-collapsed .nav-sim-note { display: none; }
+
+.nav-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 36px;
+  padding: 0 10px;
+  margin: 1px 0;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 13px;
+  text-align: left;
+  width: 100%;
+  white-space: nowrap;
+  transition: background 0.12s ease;
+}
+.nav-item:hover { background: var(--bg-subtle-hover); }
+.nav-item:active { background: var(--bg-subtle-pressed); }
+.nav-item.active {
+  background: var(--bg-subtle-hover);
+  font-weight: 600;
+}
+.nav-item.active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 9px;
+  bottom: 9px;
+  width: 3px;
+  border-radius: 99px;
+  background: var(--accent);
+}
+.nav-item svg { width: 17px; height: 17px; flex-shrink: 0; opacity: 0.9; }
+.nav-text { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.nav-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.nav-badge.plan { background: var(--warn-bg); color: var(--warn); }
+.nav-badge.err { background: var(--err-bg); color: var(--err); }
+.nav-spacer { flex: 1; }
+.nav-divider { height: 1px; background: var(--border-subtle); margin: 6px 8px; }
+.nav-sim-note {
+  margin: 6px 6px 2px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--warn-bg);
+  color: var(--warn);
+  font-size: 11px;
+  line-height: 1.4;
+  border: 1px solid rgba(157, 93, 0, 0.18);
+}
+
+/* 主内容区 */
+.content-host {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 18px 22px 26px;
+}
+.page-section { display: none; animation: fadeIn 0.14s ease; }
+.page-section.active { display: block; }
+@keyframes fadeIn { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
+
+.page-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+.page-title {
+  margin: 0;
+  font-size: 21px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.page-subtitle {
+  margin: 3px 0 0;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* ElaStatusBar */
+.status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 12px;
+  background: var(--bg-appbar);
+  border-top: 1px solid var(--border-subtle);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  user-select: none;
+}
+.status-group { display: flex; align-items: center; gap: 14px; min-width: 0; overflow: hidden; white-space: nowrap; }
+.status-item { display: inline-flex; align-items: center; gap: 5px; }
+.status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+.status-dot.off { background: var(--err); }
+.status-dot.warn { background: var(--warn); }
+.status-link { cursor: pointer; color: var(--text-primary); }
+.status-link:hover { color: var(--accent); text-decoration: underline; }
+
+/* 卡片与网格 */
+.card {
+  background: var(--bg-card);
+  border-radius: 8px;
+  padding: 14px 16px;
+  box-shadow: var(--shadow-card);
+  margin-bottom: 12px;
+}
+.card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+.card-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.card-desc { font-size: 12px; color: var(--text-secondary); margin: 0; }
+
+.grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
+.grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
+.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
+.grid-msg-lab { display: grid; grid-template-columns: 420px minmax(0, 1fr); gap: 12px; margin-bottom: 12px; }
+.grid-console { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 12px; }
+@media (max-width: 1180px) {
+  .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .grid-msg-lab { grid-template-columns: 1fr; }
+  .grid-console { grid-template-columns: 1fr; }
+}
+@media (max-width: 820px) {
+  .grid-2 { grid-template-columns: 1fr; }
+}
+
+.kpi-card {
+  background: var(--bg-card);
+  border-radius: 8px;
+  padding: 13px 15px;
+  box-shadow: var(--shadow-card);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.kpi-label {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.kpi-value {
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.kpi-meta { font-size: 11.5px; color: var(--text-secondary); }
+
+/* 徽章 */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.badge-sim { background: var(--warn-bg); color: var(--warn); border: 1px solid rgba(157, 93, 0, 0.28); }
+.badge-m5 { background: var(--ok-bg); color: var(--ok); }
+.badge-plan { background: var(--info-bg); color: var(--info); }
+.badge-ok { background: var(--ok-bg); color: var(--ok); }
+.badge-warn { background: var(--warn-bg); color: var(--warn); }
+.badge-err { background: var(--err-bg); color: var(--err); }
+.badge-neutral { background: var(--bg-subtle-hover); color: var(--text-secondary); }
+.badge-accent { background: var(--accent-soft); color: var(--accent); }
+
+/* 按钮 (ElaPushButton / Fluent) */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 5px;
+  border: 1px solid var(--border-divider);
+  background: var(--bg-control);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s ease, border-color 0.12s ease, transform 0.06s ease;
+}
+.btn:hover:not(:disabled) { background: var(--bg-control-hover); border-color: var(--border-strong); }
+.btn:active:not(:disabled) { background: var(--bg-control-pressed); transform: translateY(0.5px); }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn-sm { height: 26px; padding: 0 9px; font-size: 12px; }
+.btn-xs { height: 22px; padding: 0 7px; font-size: 11px; border-radius: 4px; }
+.btn-primary {
+  background: var(--accent);
+  color: var(--text-on-accent);
+  border-color: transparent;
+}
+.btn-primary:hover:not(:disabled) { background: var(--accent-hover); border-color: transparent; }
+.btn-primary:active:not(:disabled) { background: var(--accent-pressed); }
+.btn-danger { color: var(--err); border-color: rgba(196, 43, 28, 0.35); background: var(--err-bg); }
+.btn-danger:hover:not(:disabled) { filter: brightness(0.96); border-color: var(--err); }
+.btn-warn { color: var(--warn); border-color: rgba(157, 93, 0, 0.32); background: var(--warn-bg); }
+.btn-success { color: var(--ok); border-color: rgba(15, 123, 15, 0.32); background: var(--ok-bg); }
+
+/* 输入控件 (ElaLineEdit / ElaComboBox / ElaPlainTextEdit) */
+.input, .select, .textarea {
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 5px;
+  border: 1px solid var(--border-divider);
+  border-bottom-color: var(--border-strong);
+  background: var(--bg-control);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 12.5px;
+  outline: none;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+.input:focus, .select:focus, .textarea:focus {
+  background: var(--bg-input-focus);
+  border-bottom: 2px solid var(--accent);
+}
+.select option { background: var(--bg-flyout); color: var(--text-primary); }
+.textarea { height: auto; padding: 8px 10px; resize: vertical; line-height: 1.45; }
+.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
+.form-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.form-field.full { grid-column: 1 / -1; }
+.form-label { font-size: 11.5px; color: var(--text-secondary); display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.field-err { font-size: 11px; color: var(--err); }
+
+/* ElaToggleSwitch */
+.switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 38px;
+  height: 20px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.switch input { opacity: 0; width: 0; height: 0; position: absolute; }
+.switch-track {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: transparent;
+  border: 1px solid var(--border-strong);
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.switch-track::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--text-secondary);
+  transition: transform 0.15s ease, background 0.15s ease;
+}
+.switch input:checked + .switch-track {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.switch input:checked + .switch-track::after {
+  transform: translateX(18px);
+  background: var(--text-on-accent);
+}
+.switch input:disabled + .switch-track { opacity: 0.45; cursor: not-allowed; }
+
+/* ElaPivot */
+.pivot {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  border-bottom: 1px solid var(--border-subtle);
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+.pivot-tab {
+  position: relative;
+  padding: 7px 14px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  border-radius: 5px 5px 0 0;
+}
+.pivot-tab:hover { color: var(--text-primary); background: var(--bg-subtle-hover); }
+.pivot-tab.active { color: var(--text-primary); font-weight: 600; }
+.pivot-tab.active::after {
+  content: "";
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: -1px;
+  height: 2.5px;
+  border-radius: 99px;
+  background: var(--accent);
+}
+.pivot-panel { display: none; }
+.pivot-panel.active { display: block; }
+
+/* 表格 (ElaTableView) */
+.table-wrap { width: 100%; overflow-x: auto; border: 1px solid var(--border-subtle); border-radius: 6px; background: var(--bg-card-solid); }
+table { width: 100%; border-collapse: collapse; font-size: 12px; }
+th, td { padding: 7px 10px; text-align: left; border-bottom: 1px solid var(--border-subtle); white-space: nowrap; }
+th { font-weight: 600; color: var(--text-secondary); background: var(--bg-subtle-hover); position: sticky; top: 0; }
+tbody tr:last-child td { border-bottom: none; }
+tbody tr:hover { background: var(--bg-subtle-hover); }
+tbody tr.clickable { cursor: pointer; }
+td.num, th.num { text-align: right; font-family: "Cascadia Code", "Consolas", monospace; font-variant-numeric: tabular-nums; }
+td.wrap { white-space: normal; }
+
+/* 进度条 (ElaProgressBar) */
+.progress {
+  height: 6px;
+  width: 100%;
+  border-radius: 99px;
+  background: var(--border-subtle);
+  overflow: hidden;
+}
+.progress-fill { height: 100%; border-radius: 99px; background: var(--accent); transition: width 0.2s ease; }
+.progress-fill.ok { background: var(--ok); }
+.progress-fill.warn { background: var(--warn); }
+.progress-fill.err { background: var(--err); }
+
+/* 拓扑图容器 */
+.topo-stage {
+  position: relative;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--topo-bg);
+  background-image: radial-gradient(var(--topo-grid) 1px, transparent 1px);
+  background-size: 18px 18px;
+  overflow: hidden;
+}
+.topo-svg { width: 100%; height: auto; display: block; min-height: 290px; }
+.topo-node-box { cursor: pointer; transition: filter 0.12s ease; }
+.topo-node-box:hover { filter: brightness(0.98); }
+.topo-wire { fill: none; stroke: var(--topo-wire); stroke-width: 2; transition: stroke 0.2s ease, stroke-width 0.2s ease; }
+.topo-wire.active-route { stroke: var(--accent); stroke-width: 2.8; }
+.topo-wire.blocked { stroke: var(--err); stroke-dasharray: 5 5; opacity: 0.45; }
+
+/* 报文切片色块 */
+.byte-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 10px;
+  border-radius: 6px;
+  background: var(--bg-card-solid);
+  border: 1px solid var(--border-subtle);
+}
+.byte-field {
+  display: flex;
+  flex-direction: column;
+  padding: 5px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  min-width: 60px;
+}
+.byte-field .bf-name { font-size: 10px; color: var(--text-secondary); }
+.byte-field .bf-val { font-family: "Cascadia Code", "Consolas", monospace; font-size: 12px; font-weight: 600; }
+.byte-field.f-ver { background: rgba(0, 103, 192, 0.10); border-color: rgba(0, 103, 192, 0.28); }
+.byte-field.f-flag { background: rgba(15, 123, 15, 0.10); border-color: rgba(15, 123, 15, 0.28); }
+.byte-field.f-id { background: rgba(139, 92, 246, 0.12); border-color: rgba(139, 92, 246, 0.30); }
+.byte-field.f-seq { background: rgba(157, 93, 0, 0.10); border-color: rgba(157, 93, 0, 0.28); }
+.byte-field.f-len { background: rgba(14, 116, 144, 0.12); border-color: rgba(14, 116, 144, 0.28); }
+.byte-field.f-crc { background: rgba(196, 43, 28, 0.10); border-color: rgba(196, 43, 28, 0.28); }
+.byte-field.f-pay { background: var(--bg-subtle-hover); }
+
+.hex-box {
+  font-family: "Cascadia Code", "Consolas", monospace;
+  font-size: 11.5px;
+  line-height: 1.55;
+  padding: 9px 11px;
+  border-radius: 6px;
+  background: var(--bg-terminal);
+  color: var(--fg-terminal);
+  overflow-x: auto;
+  word-break: break-all;
+  white-space: pre-wrap;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+/* Flash 分区可视化条 */
+.part-bar {
+  display: flex;
+  width: 100%;
+  height: 36px;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid var(--border-divider);
+}
+.part-seg {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #fff;
+  padding: 0 4px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: help;
+  border-right: 1px solid rgba(255, 255, 255, 0.35);
+}
+.part-seg:last-child { border-right: none; }
+
+/* 终端 */
+.terminal {
+  display: flex;
+  flex-direction: column;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--bg-terminal);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  height: 490px;
+}
+.terminal-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  background: rgba(255, 255, 255, 0.05);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  color: #D2D7E0;
+  font-size: 12px;
+}
+.terminal-out {
+  flex: 1;
+  padding: 10px 12px;
+  overflow-y: auto;
+  font-family: "Cascadia Code", "Consolas", monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--fg-terminal);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.term-line.cmd { color: #60CDFF; }
+.term-line.err { color: #FF99A4; }
+.term-line.warn { color: #FCE100; }
+.term-line.ok { color: #6CCB5F; }
+.term-line.log { color: #9DA5B4; }
+.terminal-in-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+}
+.terminal-prompt { color: #6CCB5F; font-family: "Cascadia Code", "Consolas", monospace; font-size: 12px; white-space: nowrap; }
+.terminal-input {
+  flex: 1;
+  border: none;
+  background: transparent;
+  color: #FFFFFF;
+  font-family: "Cascadia Code", "Consolas", monospace;
+  font-size: 12px;
+  outline: none;
+}
+
+/* 提示栏 (ElaInfoBar / Banner) */
+.info-banner {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 6px;
+  font-size: 12px;
+  margin-bottom: 12px;
+  border: 1px solid var(--border-subtle);
+}
+.info-banner.info { background: var(--info-bg); color: var(--text-primary); border-color: rgba(0, 103, 192, 0.22); }
+.info-banner.warn { background: var(--warn-bg); color: var(--text-primary); border-color: rgba(157, 93, 0, 0.25); }
+.info-banner.err { background: var(--err-bg); color: var(--text-primary); border-color: rgba(196, 43, 28, 0.25); }
+.info-banner.ok { background: var(--ok-bg); color: var(--text-primary); border-color: rgba(15, 123, 15, 0.25); }
+
+/* ElaMessageBar Toast 栈 */
+.toast-host {
+  position: fixed;
+  top: 56px;
+  right: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 120;
+  max-width: 380px;
+  pointer-events: none;
+}
+.toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px 12px;
+  border-radius: 7px;
+  background: var(--bg-flyout);
+  box-shadow: var(--shadow-flyout);
+  font-size: 12.5px;
+  border-left: 3.5px solid var(--accent);
+  animation: slideIn 0.16s ease;
+}
+.toast.ok { border-left-color: var(--ok); }
+.toast.warn { border-left-color: var(--warn); }
+.toast.err { border-left-color: var(--err); }
+.toast-body { flex: 1; min-width: 0; }
+.toast-title { font-weight: 600; font-size: 12.5px; }
+.toast-msg { font-size: 11.5px; color: var(--text-secondary); margin-top: 2px; word-break: break-word; }
+.toast-close { border: none; background: transparent; color: var(--text-secondary); cursor: pointer; font-size: 14px; line-height: 1; padding: 0 2px; }
+@keyframes slideIn { from { opacity: 0; transform: translateX(18px); } to { opacity: 1; transform: translateX(0); } }
+
+/* ElaContentDialog 模态框 */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.38);
+  backdrop-filter: blur(2px);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  z-index: 200;
+  padding: 20px;
+}
+.modal-backdrop.open { display: flex; }
+.modal-dialog {
+  width: 100%;
+  max-width: 500px;
+  max-height: 86vh;
+  display: flex;
+  flex-direction: column;
+  border-radius: 10px;
+  background: var(--bg-flyout);
+  box-shadow: var(--shadow-flyout);
+  overflow: hidden;
+  animation: fadeIn 0.14s ease;
+}
+.modal-dialog.wide { max-width: 900px; }
+.modal-head { padding: 16px 20px 10px; font-size: 16px; font-weight: 600; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.modal-body { padding: 6px 20px 16px; overflow-y: auto; font-size: 12.5px; color: var(--text-primary); }
+.modal-foot { padding: 12px 20px; background: var(--bg-subtle-hover); border-top: 1px solid var(--border-subtle); display: flex; justify-content: flex-end; gap: 8px; }
+
+.flex-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.space-between { justify-content: space-between; }
+.mt-8 { margin-top: 8px; }
+.mt-12 { margin-top: 12px; }
+.mb-0 { margin-bottom: 0; }
+.text-muted { color: var(--text-secondary); }
+.text-ok { color: var(--ok); }
+.text-warn { color: var(--warn); }
+.text-err { color: var(--err); }
+.text-accent { color: var(--accent); }
+.event-list { display: flex; flex-direction: column; gap: 4px; max-height: 245px; overflow-y: auto; }
+.event-row {
+  display: grid;
+  grid-template-columns: 78px 54px 66px minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+  padding: 5px 8px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  border: 1px solid transparent;
+}
+.event-row:hover { background: var(--bg-subtle-hover); border-color: var(--border-subtle); }
+.step-row { display: flex; gap: 6px; margin-bottom: 12px; flex-wrap: wrap; }
+.step-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: var(--bg-subtle-hover);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.step-pill.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.step-pill.done { background: var(--ok-bg); color: var(--ok); }
+.step-pill.err { background: var(--err-bg); color: var(--err); }
+.cmd-group-title { font-size: 11px; font-weight: 600; color: var(--text-secondary); margin: 10px 0 5px; }
+.cmd-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.cmd-chip {
+  font-family: "Cascadia Code", "Consolas", monospace;
+  font-size: 11px;
+  padding: 3px 7px;
+  border-radius: 4px;
+  border: 1px solid var(--border-divider);
+  background: var(--bg-control);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.cmd-chip:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.mini-chart { width: 100%; height: 110px; display: block; }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <!-- 顶部标题栏 (ElaAppBar) -->
+  <header class="app-bar">
+    <div class="app-bar-left">
+      <button class="icon-btn" id="btnToggleNav" title="折叠/展开导航栏">
+        <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 5h14M3 10h14M3 15h14"/></svg>
+      </button>
+      <div class="app-logo" title="变流模块通讯板上位机">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h6l4 10h6M4 17h6l4-10h6"/><circle cx="12" cy="12" r="2.2" fill="currentColor"/></svg>
+      </div>
+      <span class="app-title">变流模块通讯板上位机</span>
+      <span class="badge badge-sim" title="本页面为离线交互式原型，所有通信与硬件状态均为仿真结果，不代表实板验收通过">原型仿真 · SIMULATED</span>
+    </div>
+
+    <div class="app-bar-center">
+      <select class="select" id="targetSelect" style="height:28px;font-size:12px;max-width:300px;" title="选择连接目标">
+        <option value="sim-m5">192.0.2.1 (内置仿真板卡 · M5/SRS 全功能模型)</option>
+        <option value="udp-disabled" disabled>192.0.2.1:4242 (真实 UDP — 待 Qt 后端接入)</option>
+        <option value="rtt-disabled" disabled>SWD / RTT Ch0 (真实调试器 — 待 Qt 后端接入)</option>
+      </select>
+      <button class="btn btn-sm btn-success" id="btnConnect">已连接</button>
+    </div>
+
+    <div class="app-bar-right">
+      <div class="d6-pill" id="d6Pill" title="D6 状态灯 (PE10)">
+        <span class="d6-dot degraded" id="d6Dot"></span>
+        <span id="d6Text">D6: 降级 (1 Hz)</span>
+      </div>
+      <button class="btn btn-sm" id="btnAutoTraffic" title="开启或暂停自动仿真业务流量">自动流量: 开</button>
+      <button class="btn btn-sm" id="btnResetSim" title="重置全部仿真状态">重置仿真</button>
+      <button class="icon-btn" id="btnThemeToggle" title="切换浅色 / 深色主题 (ElaTheme)">
+        <svg id="iconTheme" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M17 11.5A7.5 7.5 0 0 1 8.5 3a7.5 7.5 0 1 0 8.5 8.5z"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- 中部主体：导航栏 + 内容页 -->
+  <div class="app-body" id="appBody">
+    <nav class="nav-bar" aria-label="主导航">
+      <div class="nav-group-label">核心业务</div>
+      <button class="nav-item active" data-page="overview" title="总览与拓扑">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="2.5" width="6.5" height="6.5" rx="1.2"/><rect x="11" y="2.5" width="6.5" height="6.5" rx="1.2"/><rect x="2.5" y="11" width="6.5" height="6.5" rx="1.2"/><rect x="11" y="11" width="6.5" height="6.5" rx="1.2"/></svg>
+        <span class="nav-text">总览与拓扑</span>
+        <span class="nav-badge">M0–5</span>
+      </button>
+      <button class="nav-item" data-page="routing" title="路由与统计">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h4l6 10h4M3 15h4l6-10h4"/><circle cx="3" cy="5" r="1.2"/><circle cx="17" cy="5" r="1.2"/><circle cx="3" cy="15" r="1.2"/><circle cx="17" cy="15" r="1.2"/></svg>
+        <span class="nav-text">路由与统计</span>
+        <span class="nav-badge">6口</span>
+      </button>
+      <button class="nav-item" data-page="msglab" title="统一消息调试">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.5h14v11H3z"/><path d="M3 8.5h14M7.5 4.5v11"/></svg>
+        <span class="nav-text">统一消息调试</span>
+        <span class="nav-badge">V1</span>
+      </button>
+
+      <div class="nav-group-label">存储与维护</div>
+      <button class="nav-item" data-page="storage" title="存储与文件">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="10" cy="5" rx="6.5" ry="2.5"/><path d="M3.5 5v10c0 1.4 2.9 2.5 6.5 2.5s6.5-1.1 6.5-2.5V5M3.5 10c0 1.4 2.9 2.5 6.5 2.5s6.5-1.1 6.5-2.5"/></svg>
+        <span class="nav-text">存储与文件</span>
+        <span class="nav-badge">M5</span>
+      </button>
+      <button class="nav-item" data-page="config" title="参数配置 (NVS)">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h14M3 10h14M3 15h14"/><circle cx="7" cy="5" r="2" fill="var(--bg-window)"/><circle cx="13" cy="10" r="2" fill="var(--bg-window)"/><circle cx="8" cy="15" r="2" fill="var(--bg-window)"/></svg>
+        <span class="nav-text">参数配置 (NVS)</span>
+        <span class="nav-badge" id="navCfgBadge">DR5</span>
+      </button>
+      <button class="nav-item" data-page="ota" title="固件升级 (OTA)">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13V4M6.5 7.5L10 4l3.5 3.5"/><path d="M3.5 13v2.5a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1V13"/></svg>
+        <span class="nav-text">固件升级 (OTA)</span>
+        <span class="nav-badge plan">规划</span>
+      </button>
+      <button class="nav-item" data-page="console" title="维护终端 (Shell)">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="3.5" width="15" height="13" rx="1.8"/><path d="M5.5 8l3 2.5-3 2.5M10.5 13h4"/></svg>
+        <span class="nav-text">维护终端 (Shell)</span>
+      </button>
+      <button class="nav-item" data-page="diag" title="自检与硬件资源">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 10h3l2-5 3 10 2.5-7 1.5 2h3"/></svg>
+        <span class="nav-text">自检与硬件资源</span>
+      </button>
+
+      <div class="nav-spacer"></div>
+      <div class="nav-divider"></div>
+      <button class="nav-item" id="btnOpenMapping" title="里程碑与 Qt 组件映射">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7.5"/><path d="M10 9v4.5M10 6.5h.01"/></svg>
+        <span class="nav-text">里程碑与 Qt 映射</span>
+      </button>
+      <div class="nav-sim-note">
+        <strong>非实板验收数据</strong><br>
+        当前原型运行内置 JS 仿真内核；所有协议编解码与 CRC 均为真实字节计算。
+      </div>
+    </nav>
+
+    <main class="content-host" id="contentHost">
+      <!-- ==================== 页面 1: 总览与拓扑 ==================== -->
+      <section class="page-section active" id="page-overview">
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">总览与拓扑</h1>
+            <p class="page-subtitle">STM32F765VGT6 + Zephyr 4.5.0 · 上位机侧 (ETH/CAN1/CAN2/RS485) ↔ DSP 侧 (USB/CAN3) 双向扇出路由</p>
+          </div>
+          <div class="header-actions">
+            <span class="badge badge-m5">固件基线 0.6.0-m5</span>
+            <button class="btn btn-sm" id="btnQuickSync">对时同步 (0x0001)</button>
+            <button class="btn btn-sm btn-primary" id="btnQuickPing">ETH → DSP 发测帧</button>
+          </div>
+        </div>
+
+        <div class="grid-4" id="overviewKpis"></div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">六口双向路由实时拓扑</h2>
+              <p class="card-desc">点击任意端口节点查看详情与快捷控制；同侧绝不互转，来源绝不回送。虚线表示不可用/隔离。</p>
+            </div>
+            <div class="flex-row">
+              <span class="badge badge-ok" id="topoIngressBadge">入口队列: 0 / 16</span>
+              <span class="badge badge-neutral" id="topoActiveBadge">可用端口: 5 / 6</span>
+            </div>
+          </div>
+          <div class="topo-stage">
+            <svg class="topo-svg" id="topoSvg" viewBox="0 0 980 310" xmlns="http://www.w3.org/2000/svg"></svg>
+          </div>
+          <div class="mt-12" id="topoInspector"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">仿真场景快捷工坊</h2>
+            <span class="badge badge-sim">仅作用于内置仿真模型</span>
+          </div>
+          <div class="flex-row">
+            <button class="btn btn-sm" data-scenario="eth-to-dsp">ETH → DSP 测帧 (24B)</button>
+            <button class="btn btn-sm" data-scenario="can3-to-host">CAN3 → 上位机 测帧 (16B)</button>
+            <button class="btn btn-sm" data-scenario="usb-power-on">开启 USB 供电 (PC7)</button>
+            <button class="btn btn-sm btn-danger" data-scenario="usb-oc">注入 USB 过流 (PC6)</button>
+            <button class="btn btn-sm btn-warn" data-scenario="phy-toggle">切换 PHY 链路通/断</button>
+            <button class="btn btn-sm btn-warn" data-scenario="can2-busoff">模拟 CAN2 Bus-Off + ABOM</button>
+            <button class="btn btn-sm btn-danger" data-scenario="core-fault">切换内核故障 (D6 4Hz)</button>
+            <button class="btn btn-sm" data-scenario="sync-time">发送对时 0x0001</button>
+            <button class="btn btn-sm" data-scenario="mcu-reset">MCU 软复位</button>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card mb-0">
+            <div class="card-header">
+              <h2 class="card-title">最近运行与故障事件</h2>
+              <div class="flex-row">
+                <select class="select" id="evtFilter" style="height:24px;font-size:11.5px;">
+                  <option value="all">全部级别</option>
+                  <option value="INF">INFO</option>
+                  <option value="WRN">WARN</option>
+                  <option value="ERR">ERROR</option>
+                </select>
+                <button class="btn btn-xs" id="btnClearEvents">清空</button>
+              </div>
+            </div>
+            <div class="event-list" id="overviewEvents"></div>
+          </div>
+          <div class="card mb-0">
+            <div class="card-header">
+              <h2 class="card-title">当前阶段能力边界速览</h2>
+              <button class="btn btn-xs" id="btnOpenMappingInline">完整映射表</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>模块</th><th>阶段</th><th>状态说明</th></tr></thead>
+                <tbody>
+                  <tr><td>统一消息 / 六口路由核</td><td><span class="badge badge-m5">M0</span></td><td class="wrap">已实现；QEMU core 66 项通过，实板 NOT_TESTED</td></tr>
+                  <tr><td>IPv4 UDP ↔ CAN3</td><td><span class="badge badge-m5">M1</span></td><td class="wrap">固定对端 192.0.2.2:4242；CAN 0x4xx/0x5xx</td></tr>
+                  <tr><td>USB CDC-ACM (PC6/PC7)</td><td><span class="badge badge-m5">M2</span></td><td class="wrap">上电默认关 VBUS；过流锁定至系统复位</td></tr>
+                  <tr><td>CAN1 / CAN2 / CAN3</td><td><span class="badge badge-m5">M3</span></td><td class="wrap">独立 TX 线程与过滤槽；ABOM 原生恢复</td></tr>
+                  <tr><td>USART1 RS485 (PD8)</td><td><span class="badge badge-m5">M4</span></td><td class="wrap">19200/8N1 透明 RTU-ADU (0x64) + 双层 CRC</td></tr>
+                  <tr><td>SPI3 NOR / NVS / LittleFS</td><td><span class="badge badge-m5">M5</span></td><td class="wrap">comm/route 开关持久化；log/replay 双卷</td></tr>
+                  <tr><td>MCUmgr FS / OTA / Telnet / 对时 / WDT</td><td><span class="badge badge-plan">SRS M6+</span></td><td class="wrap">原型完整仿真演示，待后续固件里程碑实现</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 页面 2: 路由与统计 ==================== -->
+      <section class="page-section" id="page-routing">
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">路由与统计</h1>
+            <p class="page-subtitle">六口管理开关、队列深度、代次失效计数以及物理链路诊断（对应 Shell: route / links / usb）</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-sm" id="btnRouteExportCsv">导出 CSV 统计</button>
+            <button class="btn btn-sm" id="btnRouteResetStats">清零界面计数</button>
+          </div>
+        </div>
+
+        <div class="info-banner info">
+          <div>
+            <strong>NVS 开关掩码对比 (comm/route)：</strong>
+            RAM 当前 <span class="mono" id="nvsRamMask">0x3F</span> · NVS 已存 <span class="mono" id="nvsSavedMask">0x3F</span>
+            <span class="text-muted">（位 0–5：eth, can1, can2, rs485, usb, can3）</span>
+          </div>
+          <div class="flex-row">
+            <button class="btn btn-xs btn-primary" id="btnRtCfgSave">config save</button>
+            <button class="btn btn-xs" id="btnRtCfgLoad">config load</button>
+            <button class="btn btn-xs" id="btnRtCfgDef">config defaults</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">六口控制矩阵</h2>
+            <div class="flex-row">
+              <span class="text-muted" style="font-size:12px;">USB VBUS 供电 (PC7)：</span>
+              <button class="btn btn-xs btn-warn" id="btnRtUsbPower">usb power on</button>
+              <span class="text-muted" style="font-size:11.5px;" id="rtUsbHint">当前 VBUS 关闭，未枚举</span>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>端口</th><th>分组</th><th>管理开关</th><th>链路就绪</th><th>有效可用</th>
+                  <th>硬件与协议摘要</th><th style="min-width:120px;">TX 队列</th><th class="num">代次</th><th>快捷操作</th>
+                </tr>
+              </thead>
+              <tbody id="routeMatrixBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="pivot" data-pivot-group="routing">
+          <button class="pivot-tab active" data-tab="rt-stats">路由层计数 (route stats)</button>
+          <button class="pivot-tab" data-tab="rt-links">物理链路层计数 (links)</button>
+        </div>
+
+        <div class="pivot-panel active" data-pivot-group="routing" data-panel="rt-stats">
+          <div class="card">
+            <div class="card-header">
+              <h2 class="card-title">实时跨侧吞吐趋势 (msg/s · 仿真采样)</h2>
+              <span class="text-muted" style="font-size:11.5px;">蓝色：上位机 → DSP · 绿色：DSP → 上位机</span>
+            </div>
+            <svg class="mini-chart" id="throughputChart" viewBox="0 0 880 110" preserveAspectRatio="none"></svg>
+          </div>
+          <div class="card mb-0">
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>端口</th><th class="num">rx_msg</th><th class="num">rx_bytes</th><th class="num">dispatched</th>
+                    <th class="num">rx_drop</th><th class="num">invalid</th><th class="num">unsup</th><th class="num">ing_full</th>
+                    <th class="num">queued</th><th class="num">tx_msg</th><th class="num">tx_bytes</th><th class="num">tx_drop</th>
+                    <th class="num">tx_full</th><th class="num">tx_err</th><th class="num">purged</th>
+                  </tr>
+                </thead>
+                <tbody id="routeStatsBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="pivot-panel" data-pivot-group="routing" data-panel="rt-links">
+          <div class="card">
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>端口</th><th class="num">rx_frames</th><th class="num">tx_frames</th><th class="num">dropped</th>
+                    <th class="num">rx_timeout</th><th class="num">crc_error</th><th class="num">driver_err</th>
+                    <th class="num">tx_timeout</th><th class="num">filtered</th><th class="num">restarts</th>
+                  </tr>
+                </thead>
+                <tbody id="linkStatsBody"></tbody>
+              </table>
+            </div>
+          </div>
+          <div class="grid-3" id="linkDiagCards"></div>
+        </div>
+      </section>
+
+      <!-- ==================== 页面 3: 统一消息调试 ==================== -->
+      <section class="page-section" id="page-msglab">
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">统一消息调试</h1>
+            <p class="page-subtitle">内置真实字节级编解码器：统一头 11B、CRC-16/CCITT-FALSE、CAN 0x4xx/0x5xx 分片、RS485 RTU-ADU (CRC-16/MODBUS)</p>
+          </div>
+          <div class="header-actions">
+            <select class="select" id="mlPreset" style="height:28px;font-size:12px;">
+              <option value="">-- 填充黄金向量 / 测试模板 --</option>
+              <option value="empty">空载荷 0B (ID=0x0100, CRC=7C00)</option>
+              <option value="golden">黄金向量 4B (ID=0x1234, flags=1, CRC=5B0C)</option>
+              <option value="rs485_241">RS485 跨片边界 241B (2 ADU)</option>
+              <option value="max_1024">最大载荷 1024B (CAN=130帧 / RS485=5 ADU)</option>
+              <option value="timesync">对时消息 0x0001 (9B, 仅 ETH 消费)</option>
+              <option value="reserved_id">保留未支持 ID (0x0055)</option>
+              <option value="bad_crc">CRC 校验错误注入 (0x1234)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="grid-msg-lab">
+          <div class="card mb-0">
+            <div class="card-header">
+              <h2 class="card-title">报文构造器</h2>
+              <span class="badge badge-accent" id="mlTargetHint">目标: usb, can3</span>
+            </div>
+            <div class="form-grid">
+              <div class="form-field">
+                <label class="form-label">来源接口</label>
+                <select class="select" id="mlSource">
+                  <option value="eth">ETH (上位机侧 · UDP 4242)</option>
+                  <option value="can1">CAN1 (上位机侧 · 0x4xx)</option>
+                  <option value="can2">CAN2 (上位机侧 · 0x4xx)</option>
+                  <option value="rs485">RS485 (上位机侧 · Addr 0x02)</option>
+                  <option value="usb">USB (DSP 侧 · CDC-ACM)</option>
+                  <option value="can3">CAN3 (DSP 侧 · 0x4xx)</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label class="form-label">协议版本 / Flags</label>
+                <div class="flex-row" style="gap:6px;">
+                  <input class="input mono" id="mlVer" value="0x01" style="width:66px;" title="固定 0x01">
+                  <select class="select" id="mlFlags" style="flex:1;">
+                    <option value="0">0x00 (无应答请求)</option>
+                    <option value="1">0x01 (bit0 请求应答)</option>
+                  </select>
+                </div>
+              </div>
+              <div class="form-field">
+                <label class="form-label"><span>消息 ID (Hex)</span><span class="text-muted">0x0100–FFFF</span></label>
+                <input class="input mono" id="mlMsgId" value="0x1234">
+              </div>
+              <div class="form-field">
+                <label class="form-label"><span>链路 Token (Hex)</span><span class="text-muted">CAN/RS485</span></label>
+                <input class="input mono" id="mlToken" value="0xA5">
+              </div>
+              <div class="form-field full">
+                <label class="form-label">
+                  <span>载荷内容 (<span id="mlPayLen">4</span> / 1024 B)</span>
+                  <span class="flex-row" style="gap:6px;">
+                    <button class="btn btn-xs" id="btnMlGen0">0B</button>
+                    <button class="btn btn-xs" id="btnMlGen241">241B</button>
+                    <button class="btn btn-xs" id="btnMlGen1024">1024B</button>
+                    <select class="select" id="mlPayMode" style="height:22px;font-size:11px;padding:0 5px;">
+                      <option value="hex">Hex</option>
+                      <option value="ascii">ASCII</option>
+                    </select>
+                  </span>
+                </label>
+                <textarea class="textarea mono" id="mlPayload" rows="3">00 7F 80 FF</textarea>
+                <span class="field-err" id="mlErr"></span>
+              </div>
+              <div class="form-field full">
+                <label class="form-label">异常注入选项（验证板侧容错）</label>
+                <div class="flex-row" style="font-size:12px;">
+                  <label class="flex-row" style="gap:4px;cursor:pointer;"><input type="checkbox" id="mlCorruptLogCrc"> 破坏逻辑 CRC</label>
+                  <label class="flex-row" style="gap:4px;cursor:pointer;"><input type="checkbox" id="mlCorruptOuterCrc"> 破坏 RS485 外层 CRC</label>
+                  <label class="flex-row" style="gap:4px;cursor:pointer;"><input type="checkbox" id="mlInjectTimeout"> 模拟分片超时</label>
+                </div>
+              </div>
+            </div>
+            <div class="flex-row mt-12">
+              <button class="btn btn-primary" id="btnMlSend" style="flex:1;">单次注入仿真总线</button>
+              <button class="btn" id="btnMlPeriodic">1 Hz 周期: 关</button>
+            </div>
+          </div>
+
+          <div class="card mb-0">
+            <div class="pivot" data-pivot-group="msglab">
+              <button class="pivot-tab active" data-tab="ml-unified">统一头 / UDP / USB</button>
+              <button class="pivot-tab" data-tab="ml-can">CAN 分片 (0x4xx/0x5xx)</button>
+              <button class="pivot-tab" data-tab="ml-rs485">RS485 RTU-ADU</button>
+              <button class="pivot-tab" data-tab="ml-decode">Hex 逆向解码器</button>
+            </div>
+
+            <div class="pivot-panel active" data-pivot-group="msglab" data-panel="ml-unified">
+              <div class="flex-row space-between mb-0" style="margin-bottom:8px;">
+                <span class="text-muted" style="font-size:12px;">完整统一帧（大端序 · CRC-16/CCITT-FALSE 覆盖 0–8 + 载荷）</span>
+                <span class="badge badge-neutral mono" id="mlUnifiedMeta">15 B · USB 1×64B 包</span>
+              </div>
+              <div class="byte-strip" id="mlByteStrip"></div>
+              <div class="mt-8 flex-row space-between">
+                <span class="text-muted" style="font-size:11.5px;">线路 Hex（可直接用于 UDP 4242 或 USB 字节流）：</span>
+                <button class="btn btn-xs" id="btnCopyUnified">复制 Hex</button>
+              </div>
+              <div class="hex-box mt-8" id="mlUnifiedHex"></div>
+            </div>
+
+            <div class="pivot-panel" data-pivot-group="msglab" data-panel="ml-can">
+              <div class="flex-row space-between" style="margin-bottom:8px;">
+                <div class="flex-row">
+                  <select class="select" id="mlCanDir" style="height:26px;font-size:12px;">
+                    <option value="rx">外部 → 板 (0x400 / 0x401 / 0x402..)</option>
+                    <option value="tx">板 → 外部 (0x500 / 0x501 / 0x502..)</option>
+                  </select>
+                  <label class="flex-row" style="font-size:11.5px;gap:4px;"><input type="checkbox" id="mlCanExpand"> 展开全部载荷帧</label>
+                </div>
+                <span class="badge badge-neutral mono" id="mlCanMeta">F=3 · CRC=3BEF</span>
+              </div>
+              <div class="hex-box" id="mlCanFrames" style="max-height:260px;"></div>
+            </div>
+
+            <div class="pivot-panel" data-pivot-group="msglab" data-panel="ml-rs485">
+              <div class="flex-row space-between" style="margin-bottom:8px;">
+                <span class="text-muted" style="font-size:12px;">透明项目封装 ADU（Addr + 0x64 + Token + 11B 头 + ≤240B + CRC-16/MODBUS 小端）</span>
+                <span class="badge badge-neutral mono" id="mlRs485Meta">1 ADU · 20 B</span>
+              </div>
+              <div id="mlRs485Timing" class="text-muted" style="font-size:11.5px;margin-bottom:8px;"></div>
+              <div class="hex-box" id="mlRs485Frames" style="max-height:245px;"></div>
+            </div>
+
+            <div class="pivot-panel" data-pivot-group="msglab" data-panel="ml-decode">
+              <div class="form-field">
+                <label class="form-label">粘贴任意 UDP 统一帧或 RS485 ADU 十六进制字节（自动识别并校验 CRC）</label>
+                <textarea class="textarea mono" id="mlDecodeInput" rows="3">01 01 12 34 00 00 01 00 04 5B 0C 00 7F 80 FF</textarea>
+              </div>
+              <div class="flex-row mt-8">
+                <button class="btn btn-sm btn-primary" id="btnMlDecode">解析校验</button>
+                <button class="btn btn-sm" id="btnMlFillRs485Golden">填入 RS485 黄金向量</button>
+                <button class="btn btn-sm" id="btnMlFillEmptyGolden">填入空载荷向量</button>
+              </div>
+              <div class="mt-12" id="mlDecodeResult"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card mb-0">
+          <div class="card-header">
+            <h2 class="card-title">实时抓包追踪表</h2>
+            <div class="flex-row">
+              <span class="text-muted" style="font-size:11.5px;" id="traceCount">共 0 条</span>
+              <button class="btn btn-xs" id="btnClearTrace">清空抓包</button>
+            </div>
+          </div>
+          <div class="table-wrap" style="max-height:250px;overflow-y:auto;">
+            <table>
+              <thead>
+                <tr><th>时间</th><th>来源</th><th>结果 / 扇出目的</th><th>MsgID</th><th>Flags</th><th class="num">载荷</th><th class="num">CRC</th><th>Hex 预览</th></tr>
+              </thead>
+              <tbody id="traceBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 页面 4: 存储与文件 ==================== -->
+      <section class="page-section" id="page-storage">
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">存储与文件</h1>
+            <p class="page-subtitle">内部 1 MiB 双 Bank Flash + 外部 W25Q256 32 MiB SPI NOR（NVS 配置、/lfs/log 与 /lfs/replay 双 LittleFS 卷）</p>
+          </div>
+          <div class="header-actions">
+            <span class="badge badge-m5">存储驱动 M5</span>
+            <span class="badge badge-plan">MCUmgr FS 为 SRS 规划</span>
+            <button class="btn btn-sm" id="btnStRetry">storage retry</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Flash 固定分区布局 (DR-001)</h2>
+            <span class="text-muted mono" style="font-size:11.5px;">均按擦除边界对齐，互不重叠</span>
+          </div>
+          <div style="font-size:11.5px;color:var(--text-secondary);margin-bottom:5px;">内部 Flash — STM32F765VGT6 (1 MiB · 0x08000000–0x080FFFFF · 双 Bank 非均匀扇区)</div>
+          <div class="part-bar">
+            <div class="part-seg" style="width:12.5%;background:#475569;" title="MCUboot: 0x08000000–0x0801FFFF (128 KiB, Sector 0–3)">MCUboot 128K</div>
+            <div class="part-seg" style="width:37.5%;background:#0F7B0F;" title="slot0: 0x08020000–0x0807FFFF (384 KiB, Sector 4–5)">slot0 · 384 KiB (active)</div>
+            <div class="part-seg" style="width:12.5%;background:#9D5D00;" title="引导状态区: 0x08080000–0x0809FFFF (128 KiB, Sector 6–9)">状态区 128K</div>
+            <div class="part-seg" style="width:37.5%;background:#0067C0;" title="slot1: 0x080A0000–0x080FFFFF (384 KiB, Sector 10–11)">slot1 · 384 KiB (secondary)</div>
+          </div>
+          <div style="font-size:11.5px;color:var(--text-secondary);margin:12px 0 5px;">外部 SPI NOR — W25Q256 (32 MiB · SPI3 · 4 字节地址 · 4 KiB 扇区)</div>
+          <div class="part-bar">
+            <div class="part-seg" style="width:3%;background:#64748B;" title="分区表预留: 0x000000–0x03FFFF (256 KiB)"></div>
+            <div class="part-seg" style="width:5%;background:#7C3AED;" title="NVS 配置: 0x040000–0x07FFFF (256 KiB)">NVS</div>
+            <div class="part-seg" style="width:19%;background:#0067C0;" title="/lfs/log: 0x080000–0x67FFFF (6 MiB)">/lfs/log · 6 MiB</div>
+            <div class="part-seg" style="width:46%;background:#0E7490;" title="/lfs/replay: 0x680000–0x167FFFF (16 MiB)">/lfs/replay · 16 MiB</div>
+            <div class="part-seg" style="width:27%;background:#94A3B8;color:#0F172A;" title="预留扩展: 0x168000–0x1FFFFFF (9.5 MiB)">预留 · 9.5 MiB</div>
+          </div>
+        </div>
+
+        <div class="grid-3" id="storageVolCards"></div>
+
+        <div class="card mb-0">
+          <div class="card-header">
+            <div class="pivot mb-0" data-pivot-group="fs" style="border-bottom:none;margin-bottom:0;">
+              <button class="pivot-tab active" data-tab="fs-log">/lfs/log (只读下载)</button>
+              <button class="pivot-tab" data-tab="fs-replay">/lfs/replay (透明回放暂存)</button>
+            </div>
+            <div class="flex-row">
+              <span class="badge badge-plan">MCUmgr FS over SMP UDP 1337 · 规划仿真</span>
+              <button class="btn btn-sm" id="btnReplayMockUpload">新建模拟回放文件</button>
+              <label class="btn btn-sm btn-primary" style="cursor:pointer;">
+                上传本地文件<input type="file" id="replayFileInput" hidden>
+              </label>
+            </div>
+          </div>
+
+          <div id="otaLockBanner" class="info-banner warn" style="display:none;">
+            <span><strong>FR-206 互斥保护：</strong>固件 OTA 升级正在进行中，已禁止向 <span class="mono">/lfs/replay</span> 上传新文件；已有文件只读下载不受影响。</span>
+          </div>
+
+          <div class="pivot-panel active" data-pivot-group="fs" data-panel="fs-log">
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>文件名</th><th class="num">大小</th><th>状态</th><th>更新时间</th><th>模拟 Hash (CRC32/SHA)</th><th>操作</th></tr></thead>
+                <tbody id="fsLogBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="pivot-panel" data-pivot-group="fs" data-panel="fs-replay">
+            <p class="text-muted" style="font-size:11.5px;margin:0 0 8px;">DR-002 约束：文件名仅限 ASCII 字母/数字/<code>-</code>/<code>_</code>/<code>.</code>，不得含路径分隔符或 <code>..</code>；单文件上限 64 KiB；写满拒绝上传，不覆盖已有文件、不注入路由。</p>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>文件名</th><th class="num">大小</th><th>状态</th><th>更新时间</th><th>模拟 Hash (SHA-256 截断)</th><th>操作</th></tr></thead>
+                <tbody id="fsReplayBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 页面 5: 参数配置 (NVS) ==================== -->
+      <section class="page-section" id="page-config">
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">参数配置 (settings/NVS)</h1>
+            <p class="page-subtitle">严格区分 M5 已持久化参数（comm/route 六口开关）与 SRS DR-005 规划配置组</p>
+          </div>
+          <div class="header-actions">
+            <span class="badge badge-warn" id="cfgDirtyBadge" style="display:none;">有未保存修改</span>
+            <button class="btn btn-sm" id="btnCfgApplyRam">应用到 RAM</button>
+            <button class="btn btn-sm btn-primary" id="btnCfgSave">保存至 NVS (config save)</button>
+            <button class="btn btn-sm" id="btnCfgLoad">重载 NVS</button>
+            <button class="btn btn-sm" id="btnCfgDefaults">恢复默认</button>
+            <button class="btn btn-sm" id="btnCfgExport">导出 JSON</button>
+          </div>
+        </div>
+
+        <div class="info-banner warn">
+          <span><strong>RFC 5737 生产提醒：</strong>默认 IPv4 <span class="mono">192.0.2.1/24</span> 仅用于文档/联调网段，量产前请通过配置修改为现场地址。当前 M5 固件仅持久化 <span class="mono">comm/route</span>（4 字节位图），其余参数组在 M6+ 动态接入前为编译期常量。</span>
+        </div>
+
+        <div class="grid-2" id="cfgCardsContainer"></div>
+      </section>
+
+      <!-- ==================== 页面 6: 固件升级 (OTA) ==================== -->
+      <section class="page-section" id="page-ota">
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">固件升级 (MCUboot OTA)</h1>
+            <p class="page-subtitle">双槽 384 KiB direct-XIP 签名升级、测试启动、确认与自动回滚仿真 (FR-206 · SMP UDP 1337)</p>
+          </div>
+          <div class="header-actions">
+            <span class="badge badge-plan">SRS 规划功能 · 仿真演示</span>
+          </div>
+        </div>
+
+        <div class="grid-2" id="otaSlotCards"></div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">升级工作流向导</h2>
+            <span class="badge badge-neutral" id="otaStateBadge">空闲</span>
+          </div>
+          <div class="step-row" id="otaSteps"></div>
+
+          <div class="grid-2" style="margin-bottom:0;">
+            <div>
+              <div class="form-field">
+                <label class="form-label">选择候选固件镜像（内置演示包或本地 .bin）</label>
+                <select class="select" id="otaPkgSelect">
+                  <option value="valid">bianliu_comm_0.7.0-m6_signed.bin · 268.4 KiB · 有效产品签名</option>
+                  <option value="bad_sig">bianliu_comm_0.7.0_tampered.bin · 268.4 KiB · 签名已篡改 (触发拒启/回滚)</option>
+                  <option value="oversize">bianliu_comm_0.8.0_bloated.bin · 412.0 KiB · 超过 384 KiB 槽上限</option>
+                </select>
+              </div>
+              <div class="flex-row mt-8">
+                <label class="btn btn-sm" style="cursor:pointer;">选择本地 .bin<input type="file" id="otaFileInput" accept=".bin,.img" hidden></label>
+                <span class="text-muted" style="font-size:11.5px;" id="otaPkgMeta">已选：有效签名新版镜像 (≤384 KiB)</span>
+              </div>
+              <div class="mt-12">
+                <div class="flex-row space-between" style="font-size:12px;margin-bottom:4px;">
+                  <span id="otaProgLabel">就绪，等待上传</span>
+                  <span class="mono" id="otaProgPct">0%</span>
+                </div>
+                <div class="progress"><div class="progress-fill" id="otaProgBar" style="width:0%;"></div></div>
+              </div>
+            </div>
+            <div style="display:flex;flex-direction:column;justify-content:center;gap:8px;">
+              <div class="flex-row">
+                <button class="btn btn-primary" id="btnOtaUpload">1. SMP 上传到备用槽</button>
+                <button class="btn" id="btnOtaTest" disabled>2. 标记待测 (img test)</button>
+              </div>
+              <div class="flex-row">
+                <button class="btn btn-warn" id="btnOtaReboot" disabled>3. 请求复位并引导校验</button>
+                <button class="btn btn-success" id="btnOtaConfirm" disabled>4a. 确认生效 (img confirm)</button>
+                <button class="btn btn-danger" id="btnOtaFailRollback" disabled>4b. 模拟启动失败回滚</button>
+              </div>
+            </div>
+          </div>
+          <div class="hex-box mt-12" id="otaLogBox" style="max-height:175px;">[MCUboot] 等待升级操作... 当前运行于 slot0 (0.6.0-m5, confirmed)</div>
+        </div>
+      </section>
+
+      <!-- ==================== 页面 7: 维护终端 (Shell) ==================== -->
+      <section class="page-section" id="page-console">
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">维护终端 (Zephyr Shell)</h1>
+            <p class="page-subtitle">输出格式对齐 firmware/src/shell.c 与 storage_shell.c，支持方向键历史与 Tab 补全</p>
+          </div>
+          <div class="header-actions">
+            <select class="select" id="termChannel" style="height:28px;font-size:12px;">
+              <option value="rtt">RTT Ch0 (SWD) · M0–M5</option>
+              <option value="telnet">Telnet 192.0.2.1:23 · SRS 规划</option>
+            </select>
+            <label class="flex-row" style="font-size:12px;gap:4px;"><input type="checkbox" id="termLiveLog" checked> 实时日志流</label>
+            <button class="btn btn-sm" id="btnTermExport">导出日志</button>
+            <button class="btn btn-sm" id="btnTermClear">清屏</button>
+          </div>
+        </div>
+
+        <div class="grid-console">
+          <div class="terminal">
+            <div class="terminal-bar">
+              <span class="mono" id="termHeaderText">SWD/RTT Channel 0 · bianliu_comm 0.6.0-m5 (SIMULATED)</span>
+              <span class="badge badge-sim">仿真终端</span>
+            </div>
+            <div class="terminal-out" id="termOut"></div>
+            <div class="terminal-in-row">
+              <span class="terminal-prompt" id="termPrompt">uart:~$</span>
+              <input class="terminal-input" id="termInput" placeholder="输入 help 查看全部命令，↑↓ 切换历史，Tab 补全..." autocomplete="off" spellcheck="false">
+            </div>
+          </div>
+
+          <div class="card mb-0" style="max-height:490px;overflow-y:auto;">
+            <h2 class="card-title">快捷命令面板</h2>
+            <p class="card-desc" style="margin-top:2px;">点击立即在终端中执行</p>
+            <div id="termQuickCmds"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 页面 8: 自检与硬件资源 ==================== -->
+      <section class="page-section" id="page-diag">
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">自检与硬件资源</h1>
+            <p class="page-subtitle">上电自检 (FR-207)、线程栈水位 / MPU Stack Guard、Task Watchdog 及 STM32F765VGT6 引脚速查</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-sm btn-primary" id="btnRunSelftest">运行一键自检</button>
+            <button class="btn btn-sm" id="btnExportSelftest">导出自检报告 (.md)</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">上电 / 维护自检项 (9 项 · 动态读取当前仿真状态)</h2>
+            <span class="badge badge-neutral" id="selftestSummary">尚未执行</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>自检项目</th><th>关联接口 / 需求</th><th>检查内容</th><th>结果</th><th>详细信息</th></tr></thead>
+              <tbody id="selftestBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-header">
+              <h2 class="card-title">线程栈水位 & Task Watchdog</h2>
+              <span class="badge badge-neutral">MPU Stack Guard 启用</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>线程名</th><th class="num">栈容量</th><th class="num">峰值估计</th><th style="min-width:90px;">水位</th><th>WDT</th></tr></thead>
+                <tbody id="threadStackBody"></tbody>
+              </table>
+            </div>
+            <p class="text-muted" style="font-size:11px;margin:8px 0 0;">注：目标板启用硬件 MPU_STACK_GUARD，与 Zephyr 4.5.0 的 STACK_SENTINEL 互斥；线程栈峰值数据为估算参考，真实水位须在实板通过 <code>kernel thread stacks</code> 采集。</p>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2 class="card-title">SRAM / Flash 资源预算 (M5 实测构建值)</h2>
+              <span class="badge badge-m5">构建产物快照</span>
+            </div>
+            <div id="resourceBars"></div>
+          </div>
+        </div>
+
+        <div class="card mb-0">
+          <div class="card-header">
+            <h2 class="card-title">STM32F765VGT6 (LQFP100) 核心功能引脚速查</h2>
+            <div class="flex-row">
+              <select class="select" id="pinGroupFilter" style="height:26px;font-size:12px;">
+                <option value="all">全部分组</option>
+                <option value="系统">系统与电源</option>
+                <option value="ETH">以太网 RMII</option>
+                <option value="CAN">CAN1/2/3</option>
+                <option value="RS485">RS485 (USART1)</option>
+                <option value="USB">USB FS (CDC-ACM)</option>
+                <option value="SPI">外部 SPI NOR</option>
+                <option value="SWD">调试与指示</option>
+              </select>
+              <input class="input" id="pinSearch" placeholder="搜索引脚 / 网络 / 说明..." style="height:26px;width:190px;font-size:12px;">
+            </div>
+          </div>
+          <div class="table-wrap" style="max-height:300px;overflow-y:auto;">
+            <table>
+              <thead><tr><th class="num">脚号</th><th>端口</th><th>分组</th><th>原理图网络</th><th>软件用途</th><th>Zephyr 节点</th><th>注意事项</th></tr></thead>
+              <tbody id="pinTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 底部状态栏 (ElaStatusBar) -->
+  <footer class="status-bar">
+    <div class="status-group">
+      <span class="status-item"><span class="status-dot" id="sbConnDot"></span><span id="sbConnText">仿真已连接</span></span>
+      <span class="status-item" id="sbPorts">可用端口: 5/6</span>
+      <span class="status-item mono" id="sbForwarded">累计扇出: 0</span>
+      <span class="status-item status-link" id="sbAlerts" title="点击查看事件">告警: 0</span>
+    </div>
+    <div class="status-group">
+      <span class="status-item mono" id="sbUptime">uptime=0ms</span>
+      <span class="status-item" id="sbTimeSync">时间: 未同步</span>
+      <span class="badge badge-sim" style="line-height:14px;font-size:10px;padding:1px 6px;">SIMULATION MODE · 非实板数据</span>
+    </div>
+  </footer>
+</div>
+
+<!-- 右上角 ElaMessageBar Toast 栈 -->
+<div class="toast-host" id="toastHost"></div>
+
+<!-- ElaContentDialog 模态框 -->
+<div class="modal-backdrop" id="modalBackdrop">
+  <div class="modal-dialog" id="modalDialog">
+    <div class="modal-head">
+      <span id="modalTitle">确认操作</span>
+      <button class="icon-btn" id="modalCloseBtn" title="关闭">✕</button>
+    </div>
+    <div class="modal-body" id="modalBody"></div>
+    <div class="modal-foot" id="modalFoot"></div>
+  </div>
+</div>
+<script>
+(function () {
+'use strict';
+
+/* ============================================================================
+ * 1. 基础工具与常量
+ * ============================================================================ */
+const PORT_ORDER = ['eth', 'can1', 'can2', 'rs485', 'usb', 'can3'];
+const HOST_PORTS = ['eth', 'can1', 'can2', 'rs485'];
+const DSP_PORTS = ['usb', 'can3'];
+const QUEUE_DEPTH = 16;
+const MAX_PAYLOAD = 1024;
+const SLOT_LIMIT = 384 * 1024;
+
+const PORT_META = {
+  eth:   { label: 'ETH',   side: 'host', hw: 'RMII 10/100M · LAN8720', proto: 'UDP 192.0.2.1:4242 ↔ .2:4242', pins: 'PE4/PC1/PA1/PA2/PA7/PC4-5/PB11-13', bit: 0 },
+  can1:  { label: 'CAN1',  side: 'host', hw: 'bxCAN1 · 500k · Std 11b', proto: 'RX 0x4xx / TX 0x5xx · Bank 0–13', pins: 'PD0/PD1', bit: 1 },
+  can2:  { label: 'CAN2',  side: 'host', hw: 'bxCAN2 · 500k · Std 11b', proto: 'RX 0x4xx / TX 0x5xx · Bank 14–27', pins: 'PB5/PB6 (共享 CAN1 时钟)', bit: 2 },
+  rs485: { label: 'RS485', side: 'host', hw: 'USART1 · 19200/8N1 · DE=PD8', proto: 'ADU 0x64 · Addr 0x02/0x01', pins: 'PB14/PB15/PD8', bit: 3 },
+  usb:   { label: 'USB',   side: 'dsp',  hw: 'USB FS CDC-ACM · 仅 DSP', proto: '字节流 11–1035B · PC6/PC7 保护', pins: 'PA11/PA12/PC6/PC7', bit: 4 },
+  can3:  { label: 'CAN3',  side: 'dsp',  hw: 'bxCAN3 · 500k · Std 11b', proto: 'RX 0x4xx / TX 0x5xx · 独立 Bank', pins: 'PB3/PB4 (保持 SWD)', bit: 5 }
+};
+
+function esc(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function hex2(n) { return (n & 0xFF).toString(16).toUpperCase().padStart(2, '0'); }
+function hex4(n) { return (n & 0xFFFF).toString(16).toUpperCase().padStart(4, '0'); }
+function toHex(bytes, sep = ' ') {
+  const out = [];
+  for (let i = 0; i < bytes.length; i++) out.push(hex2(bytes[i]));
+  return out.join(sep);
+}
+function parseHex(str) {
+  const cleaned = String(str || '').replace(/0x/gi, '').replace(/[^0-9a-fA-F]/g, '');
+  if (cleaned.length % 2 !== 0) return { ok: false, error: '十六进制字节长度必须为偶数' };
+  const arr = new Uint8Array(cleaned.length / 2);
+  for (let i = 0; i < arr.length; i++) arr[i] = parseInt(cleaned.slice(i * 2, i * 2 + 2), 16);
+  return { ok: true, bytes: arr };
+}
+function asciiToBytes(str) {
+  const out = [];
+  for (let i = 0; i < str.length; i++) out.push(str.charCodeAt(i) & 0xFF);
+  return new Uint8Array(out);
+}
+function bytesToAscii(bytes) {
+  let s = '';
+  for (let i = 0; i < bytes.length; i++) {
+    const b = bytes[i];
+    s += (b >= 32 && b <= 126) ? String.fromCharCode(b) : '.';
+  }
+  return s;
+}
+function fmtBytes(b) {
+  if (b < 1024) return b + ' B';
+  if (b < 1024 * 1024) return (b / 1024).toFixed(1) + ' KiB';
+  return (b / (1024 * 1024)).toFixed(2) + ' MiB';
+}
+function nowClock() {
+  const d = new Date();
+  return [d.getHours(), d.getMinutes(), d.getSeconds()].map(x => String(x).padStart(2, '0')).join(':');
+}
+function pseudoHash(str) {
+  let h1 = 0x811c9dc5, h2 = 0x9e3779b1;
+  for (let i = 0; i < str.length; i++) {
+    const c = str.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b) >>> 0;
+  }
+  return h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
+}
+function downloadTextFile(filename, content, mime = 'text/plain;charset=utf-8') {
+  try {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (e) {
+    toast('err', '导出失败', e.message);
+  }
+}
+
+/* ============================================================================
+ * 2. ProtocolEngine：真实字节级统一消息、CAN 分片与 RS485 RTU-ADU 编解码器
+ * ============================================================================ */
+const ProtocolEngine = {
+  // CRC-16/CCITT-FALSE: poly=0x1021, init=0xFFFF, refin=false, refout=false, xorout=0x0000
+  crc16CcittFalse(bytes) {
+    let crc = 0xFFFF;
+    for (let i = 0; i < bytes.length; i++) {
+      crc ^= (bytes[i] & 0xFF) << 8;
+      for (let b = 0; b < 8; b++) {
+        crc = (crc & 0x8000) ? (((crc << 1) ^ 0x1021) & 0xFFFF) : ((crc << 1) & 0xFFFF);
+      }
+    }
+    return crc & 0xFFFF;
+  },
+
+  // CRC-16/MODBUS: poly=0xA001 (reflected), init=0xFFFF, xorout=0x0000
+  crc16Modbus(bytes) {
+    let crc = 0xFFFF;
+    for (let i = 0; i < bytes.length; i++) {
+      crc ^= (bytes[i] & 0xFF);
+      for (let b = 0; b < 8; b++) {
+        crc = (crc & 1) ? ((crc >>> 1) ^ 0xA001) : (crc >>> 1);
+      }
+    }
+    return crc & 0xFFFF;
+  },
+
+  encodeUnified(ver, flags, msgId, payload, opts = {}) {
+    const seq = opts.seq ?? 0;
+    const total = opts.total ?? 1;
+    const len = payload.length;
+    const head9 = new Uint8Array([
+      ver & 0xFF, flags & 0xFF,
+      (msgId >>> 8) & 0xFF, msgId & 0xFF,
+      (seq >>> 8) & 0xFF, seq & 0xFF,
+      total & 0xFF,
+      (len >>> 8) & 0xFF, len & 0xFF
+    ]);
+    const crcInput = new Uint8Array(9 + len);
+    crcInput.set(head9, 0);
+    crcInput.set(payload, 9);
+    let crc = this.crc16CcittFalse(crcInput);
+    if (opts.corruptCrc) crc ^= 0x00FF;
+    const frame = new Uint8Array(11 + len);
+    frame.set(head9, 0);
+    frame[9] = (crc >>> 8) & 0xFF;
+    frame[10] = crc & 0xFF;
+    frame.set(payload, 11);
+    return { frame, crc, head9, payload };
+  },
+
+  decodeUnified(raw) {
+    if (!(raw instanceof Uint8Array)) raw = new Uint8Array(raw);
+    if (raw.length < 11) return { ok: false, code: '-EINVAL', reason: `帧长度不足 11B (实际 ${raw.length}B)` };
+    const ver = raw[0];
+    if (ver !== 0x01) return { ok: false, code: '-EPROTONOSUPPORT', reason: `不支持的协议版本 0x${hex2(ver)} (期望 0x01)` };
+    const flags = raw[1];
+    if ((flags & ~0x01) !== 0) return { ok: false, code: '-EINVAL', reason: `保留 flags 位非零: 0x${hex2(flags)}` };
+    const msgId = (raw[2] << 8) | raw[3];
+    const seq = (raw[4] << 8) | raw[5];
+    const total = raw[6];
+    const len = (raw[7] << 8) | raw[8];
+    if (len > MAX_PAYLOAD) return { ok: false, code: '-EMSGSIZE', reason: `载荷超过上限 1024B (实际 ${len}B)` };
+    if (raw.length !== 11 + len) return { ok: false, code: '-EINVAL', reason: `帧长不匹配: 头声明 ${11 + len}B，实际 ${raw.length}B` };
+    if (total === 0 || seq >= total) return { ok: false, code: '-EINVAL', reason: `分片序号非法: seq=${seq}, total=${total}` };
+    const wireCrc = (raw[9] << 8) | raw[10];
+    const payload = raw.slice(11);
+    const crcBuf = new Uint8Array(9 + len);
+    crcBuf.set(raw.slice(0, 9), 0);
+    crcBuf.set(payload, 9);
+    const calcCrc = this.crc16CcittFalse(crcBuf);
+    if (wireCrc !== calcCrc) {
+      return { ok: false, code: '-EBADMSG', reason: `CRC-16/CCITT-FALSE 校验失败 (线路 0x${hex4(wireCrc)} ≠ 计算 0x${hex4(calcCrc)})` };
+    }
+    if (seq !== 0 || total !== 1) {
+      return { ok: false, code: '-ENOTSUP', reason: `UDP/USB 暂不支持分片 (seq=${seq}, total=${total})` };
+    }
+    if (msgId === 0x0001 && len !== 9) {
+      return { ok: false, code: '-EINVAL', reason: `对时消息 0x0001 载荷必须为 9B (实际 ${len}B)` };
+    }
+    return {
+      ok: true,
+      type: 'unified',
+      ver, flags, msgId, seq, total, len, crc: wireCrc, payload,
+      reserved: msgId <= 0x00FF,
+      isTimeSync: msgId === 0x0001 && len === 9
+    };
+  },
+
+  encodeCanFrames(ver, flags, msgId, payload, token = 0xA5, dir = 'rx', opts = {}) {
+    const base = dir === 'tx' ? 0x500 : 0x400;
+    const nData = Math.ceil(payload.length / 8);
+    const totalF = nData + 2;
+    const head9 = new Uint8Array([
+      ver & 0xFF, flags & 0xFF,
+      (msgId >>> 8) & 0xFF, msgId & 0xFF,
+      0x00, 0x00,
+      totalF & 0xFF,
+      (payload.length >>> 8) & 0xFF, payload.length & 0xFF
+    ]);
+    const crcIn = new Uint8Array(9 + payload.length);
+    crcIn.set(head9, 0);
+    crcIn.set(payload, 9);
+    let linkCrc = this.crc16CcittFalse(crcIn);
+    if (opts.corruptCrc) linkCrc ^= 0x00FF;
+
+    const frameA = new Uint8Array([
+      ver & 0xFF, flags & 0xFF,
+      (msgId >>> 8) & 0xFF, msgId & 0xFF,
+      (payload.length >>> 8) & 0xFF, payload.length & 0xFF,
+      totalF & 0xFF, token & 0xFF
+    ]);
+    const frameB = new Uint8Array([
+      (linkCrc >>> 8) & 0xFF, linkCrc & 0xFF,
+      token & 0xFF, 0, 0, 0, 0, 0
+    ]);
+    const frames = [
+      { id: base, label: 'A', data: frameA },
+      { id: base + 1, label: 'B', data: frameB }
+    ];
+    for (let i = 0; i < nData; i++) {
+      const d = new Uint8Array(8);
+      const chunk = payload.slice(i * 8, i * 8 + 8);
+      d.set(chunk, 0);
+      frames.push({ id: base + 2 + i, label: `P${i}`, data: d });
+    }
+    return { base, totalF, nData, linkCrc, token: token & 0xFF, frames };
+  },
+
+  encodeRs485Adus(addr, ver, flags, msgId, payload, token = 0xA5, opts = {}) {
+    const totalF = Math.max(1, Math.ceil(payload.length / 240));
+    const head9 = new Uint8Array([
+      ver & 0xFF, flags & 0xFF,
+      (msgId >>> 8) & 0xFF, msgId & 0xFF,
+      0x00, 0x00,
+      totalF & 0xFF,
+      (payload.length >>> 8) & 0xFF, payload.length & 0xFF
+    ]);
+    const crcIn = new Uint8Array(9 + payload.length);
+    crcIn.set(head9, 0);
+    crcIn.set(payload, 9);
+    let logCrc = this.crc16CcittFalse(crcIn);
+    if (opts.corruptLogCrc) logCrc ^= 0x00FF;
+
+    const adus = [];
+    let totalBytes = 0;
+    for (let seq = 0; seq < totalF; seq++) {
+      const chunk = payload.slice(seq * 240, seq * 240 + 240);
+      const bodyLen = 14 + chunk.length;
+      const body = new Uint8Array(bodyLen);
+      body[0] = addr & 0xFF;
+      body[1] = 0x64;
+      body[2] = token & 0xFF;
+      body[3] = ver & 0xFF;
+      body[4] = flags & 0xFF;
+      body[5] = (msgId >>> 8) & 0xFF;
+      body[6] = msgId & 0xFF;
+      body[7] = (seq >>> 8) & 0xFF;
+      body[8] = seq & 0xFF;
+      body[9] = totalF & 0xFF;
+      body[10] = (payload.length >>> 8) & 0xFF;
+      body[11] = payload.length & 0xFF;
+      body[12] = (logCrc >>> 8) & 0xFF;
+      body[13] = logCrc & 0xFF;
+      body.set(chunk, 14);
+      let modCrc = this.crc16Modbus(body);
+      if (opts.corruptOuterCrc && seq === 0) modCrc ^= 0x00FF;
+      const adu = new Uint8Array(bodyLen + 2);
+      adu.set(body, 0);
+      adu[bodyLen] = modCrc & 0xFF;        // 低字节在前
+      adu[bodyLen + 1] = (modCrc >>> 8) & 0xFF;
+      adus.push({ seq, totalF, chunkLen: chunk.length, outerCrc: modCrc, bytes: adu });
+      totalBytes += adu.length;
+    }
+    // 19200 / 8N1: 10 bits/char => 520.83 us/byte; t3.5 => 1823 us; DE setup => 10 us
+    const txBytesMs = totalBytes * (10 / 19200) * 1000;
+    const overheadMs = totalF * 0.01 + Math.max(0, totalF - 1) * 2.344;
+    return { totalF, totalBytes, logCrc, adus, txBytesMs, totalEstMs: txBytesMs + overheadMs };
+  },
+
+  decodeRs485Adu(raw) {
+    if (!(raw instanceof Uint8Array)) raw = new Uint8Array(raw);
+    if (raw.length < 16) return { ok: false, code: '-EINVAL', reason: `ADU 过短 (实际 ${raw.length}B，最小 16B)` };
+    if (raw.length > 256) return { ok: false, code: '-EMSGSIZE', reason: `ADU 超过 256B (实际 ${raw.length}B)` };
+    const addr = raw[0], func = raw[1];
+    if (func !== 0x64) return { ok: false, code: '-ENOTSUP', reason: `功能码 0x${hex2(func)} 非项目透明封装 0x64` };
+    const body = raw.slice(0, raw.length - 2);
+    const wireModCrc = raw[raw.length - 2] | (raw[raw.length - 1] << 8);
+    const calcModCrc = this.crc16Modbus(body);
+    if (wireModCrc !== calcModCrc) {
+      return { ok: false, code: '-EBADMSG', reason: `外层 CRC-16/MODBUS 失败 (线路 0x${hex4(wireModCrc)} ≠ 计算 0x${hex4(calcModCrc)})` };
+    }
+    const token = raw[2], ver = raw[3], flags = raw[4];
+    const msgId = (raw[5] << 8) | raw[6];
+    const seq = (raw[7] << 8) | raw[8];
+    const total = raw[9];
+    const totalLen = (raw[10] << 8) | raw[11];
+    const logCrc = (raw[12] << 8) | raw[13];
+    const chunk = raw.slice(14, raw.length - 2);
+    let logCrcValid = null;
+    if (total === 1) {
+      if (chunk.length !== totalLen) return { ok: false, code: '-EINVAL', reason: `单 ADU 载荷长度不匹配 (头 ${totalLen}B ≠ 实际 ${chunk.length}B)` };
+      const h9 = new Uint8Array([ver, flags, raw[5], raw[6], 0, 0, total, raw[10], raw[11]]);
+      const ci = new Uint8Array(9 + chunk.length);
+      ci.set(h9, 0);
+      ci.set(chunk, 9);
+      const calcLog = this.crc16CcittFalse(ci);
+      logCrcValid = calcLog === logCrc;
+      if (!logCrcValid) return { ok: false, code: '-EBADMSG', reason: `内层逻辑 CRC-16/CCITT-FALSE 失败 (线路 0x${hex4(logCrc)} ≠ 计算 0x${hex4(calcLog)})` };
+    }
+    return {
+      ok: true,
+      type: 'rs485_adu',
+      addr, func, token, ver, flags, msgId, seq, total, totalLen, logCrc,
+      outerCrc: wireModCrc, chunkLen: chunk.length, chunk, logCrcValid
+    };
+  }
+};
+
+/* ============================================================================
+ * 3. SimBoard：六口路由、硬件外设、存储、配置、OTA 与自检统一仿真状态机
+ * ============================================================================ */
+function makeEmptyPortStats() {
+  return {
+    rx_messages: 0, rx_bytes: 0, rx_dispatched: 0, rx_dropped: 0,
+    validation_errors: 0, unsupported: 0, ingress_full: 0,
+    tx_enqueued: 0, tx_messages: 0, tx_bytes: 0, tx_dropped: 0,
+    tx_full: 0, tx_errors: 0, tx_purged: 0
+  };
+}
+function makeEmptyLinkStats() {
+  return {
+    rx_frames: 0, tx_frames: 0, dropped: 0, rx_timeout: 0,
+    crc_error: 0, driver_error: 0, tx_timeout: 0, filtered: 0, restarts: 0
+  };
+}
+
+function defaultConfig() {
+  return {
+    net: { ip: '192.0.2.1', mask: '255.255.255.0', gw: '192.0.2.254', peerIp: '192.0.2.2', udpPort: 4242, smpPort: 1337, telnetPort: 23 },
+    route: { mask: 0x3F, queueDepth: 16, udpTimeoutMs: 200, usbTimeoutMs: 200, canTimeoutMs: 1000, rs485TimeoutMs: 2000 },
+    can: { bitrate: 500000, can1RxBase: '0x400', can2RxBase: '0x400', can3RxBase: '0x400', autoRecover: true },
+    rs485: { baud: 19200, boardAddr: 2, peerAddr: 1, deSetupUs: 10 },
+    usb: { vbusPolicy: 'latch-until-reset', ocActiveLow: true },
+    log: { level: 'INF', enabled: true, maxFileKiB: 64 },
+    replay: { enabled: true, maxFileKiB: 64 },
+    maint: { telnetEnabled: true, sessionTimeoutS: 300, fsWhitelist: '/lfs/log, /lfs/replay' }
+  };
+}
+
+const SimBoard = {
+  connected: true,
+  bootStartMs: Date.now(),
+  uptimeMs: 0,
+  autoTraffic: true,
+  coreFault: false,
+  booting: false,
+  timeSynced: false,
+  timeOffsetMs: 0,
+  timeQuality: 0,
+  ingressPending: 0,
+  tokenSeq: 0xA5,
+  selectedPort: 'eth',
+  totalForwarded: 0,
+  alertCount: 0,
+  throughputHist: { hostToDsp: new Array(24).fill(0), dspToHost: new Array(24).fill(0), curH: 0, curD: 0 },
+
+  ports: {},
+  phy: { id: '0007C0F1', link: true, speed: 100, duplex: 'full', addr: 1 },
+  canDiag: {
+    can1: { state: 0, tec: 0, rec: 0, clockHz: 54000000, maxStd: 2, maxExt: 1 },
+    can2: { state: 0, tec: 0, rec: 0, clockHz: 54000000, maxStd: 2, maxExt: 1 },
+    can3: { state: 0, tec: 0, rec: 0, clockHz: 54000000, maxStd: 2, maxExt: 1 }
+  },
+  usb: { powered: false, configured: false, dtr: false, overcurrent: false, quarantined: false },
+  rs485: { started: true, txActive: false, quarantined: false },
+
+  storage: {
+    flashReady: true,
+    settingsReady: true,
+    initError: 0,
+    configError: 0,
+    savedMask: 0x3F,
+    logStarted: false,
+    vols: {
+      log: { mount: '/lfs/log', capacity: 6 * 1024 * 1024, mounted: true, mountError: 0, files: [] },
+      replay: { mount: '/lfs/replay', capacity: 16 * 1024 * 1024, mounted: true, mountError: 0, files: [] }
+    }
+  },
+
+  cfg: defaultConfig(),
+  cfgSavedSnapshot: JSON.stringify(defaultConfig()),
+  cfgDirty: false,
+
+  ota: {
+    activeSlot: 'slot0',
+    state: 'idle', // idle | uploading | uploaded | testing | rebooted | confirmed | failed
+    uploading: false,
+    progress: 0,
+    selectedPkg: 'valid',
+    candidate: null,
+    slots: {
+      slot0: { addr: '0x08020000', version: '0.6.0-m5', size: 259904, confirmed: true, pending: false, valid: true, sigOk: true },
+      slot1: { addr: '0x080A0000', version: '0.5.0-m4', size: 241200, confirmed: false, pending: false, valid: true, sigOk: true }
+    },
+    logs: ['[MCUboot] 启动完成：slot0 (0.6.0-m5, confirmed=1, direct-XIP)']
+  },
+
+  events: [],
+  traces: [],
+  selftestResults: [],
+
+  init() {
+    this.uptimeMs = 0;
+    this.coreFault = false;
+    this.booting = false;
+    this.timeSynced = false;
+    this.timeOffsetMs = 0;
+    this.ingressPending = 0;
+    this.totalForwarded = 0;
+    this.alertCount = 0;
+    this.throughputHist = { hostToDsp: new Array(24).fill(0), dspToHost: new Array(24).fill(0), curH: 0, curD: 0 };
+
+    const savedMask = this.storage.savedMask;
+    this.ports = {};
+    for (const p of PORT_ORDER) {
+      const bit = PORT_META[p].bit;
+      this.ports[p] = {
+        name: p,
+        enabled: ((savedMask >> bit) & 1) === 1,
+        ready: p !== 'usb', // M2/M5 实板行为：USB 上电默认关 VBUS，未就绪
+        quarantined: false,
+        queued: 0,
+        gen: 1,
+        stats: makeEmptyPortStats(),
+        link: makeEmptyLinkStats()
+      };
+    }
+
+    this.phy = { id: '0007C0F1', link: true, speed: 100, duplex: 'full', addr: 1 };
+    this.canDiag = {
+      can1: { state: 0, tec: 0, rec: 0, clockHz: 54000000, maxStd: 2, maxExt: 1 },
+      can2: { state: 0, tec: 0, rec: 0, clockHz: 54000000, maxStd: 2, maxExt: 1 },
+      can3: { state: 0, tec: 0, rec: 0, clockHz: 54000000, maxStd: 2, maxExt: 1 }
+    };
+    this.usb = { powered: false, configured: false, dtr: false, overcurrent: false, quarantined: false };
+    this.rs485 = { started: true, txActive: false, quarantined: false };
+    this.storage.logStarted = false;
+    this.storage.flashReady = true;
+    this.storage.settingsReady = true;
+    this.storage.vols.log.mounted = true;
+    this.storage.vols.log.mountError = 0;
+    this.storage.vols.replay.mounted = true;
+    this.storage.vols.replay.mountError = 0;
+
+    if (this.storage.vols.log.files.length === 0) {
+      this.storage.vols.log.files = [
+        { name: 'log.0000', size: 1842, closed: false, mtime: '00:00:01', content: '[00:00:00.120] <inf> main: bianliu_comm 0.6.0-m5 (SIMULATED)\n[00:00:00.145] <inf> comm_storage: NVS loaded mask=0x3f\n[00:00:00.210] <wrn> comm_usb: VBUS off by default, awaiting usb power on\n' },
+        { name: 'run-0001.evt', size: 4280, closed: true, mtime: '昨天 18:10', content: 'mono_ms=1024 lvl=INF code=ROUTER_INIT iface=all arg=ok\nmono_ms=1280 lvl=INF code=PHY_LINK iface=eth arg=100M/FD\nmono_ms=1510 lvl=WRN code=USB_OFF iface=usb arg=default_safe\n' },
+        { name: 'fault-0001.evt', size: 1120, closed: true, mtime: '昨天 19:02', content: 'mono_ms=88420 lvl=ERR code=CAN_BUSOFF iface=can2 arg=abom_recovery\nmono_ms=88910 lvl=INF code=CAN_RECOVERED iface=can2 arg=ok\n' }
+      ];
+    }
+    if (this.storage.vols.replay.files.length === 0) {
+      this.storage.vols.replay.files = [
+        { name: 'dsp_capture_01.bin', size: 16384, closed: true, mtime: '昨天 17:40', content: 'SIMULATED REPLAY TRANSPARENT BYTESTREAM (16 KiB)' },
+        { name: 'site_test_vec.hex', size: 2048, closed: true, mtime: '今天 01:12', content: '01 01 12 34 00 00 01 00 04 5B 0C 00 7F 80 FF' }
+      ];
+    }
+
+    this.cfg = defaultConfig();
+    this.cfg.route.mask = savedMask;
+    this.cfgSavedSnapshot = JSON.stringify(this.cfg);
+    this.cfgDirty = false;
+    this.ota.uploading = false;
+    this.ota.state = 'idle';
+    this.ota.progress = 0;
+
+    this.events = [];
+    this.traces = [];
+    this.selftestResults = [];
+
+    this.addEvent('INF', 'BOOT', 'sys', `板卡仿真启动完成: bianliu_comm ${this.ota.slots[this.ota.activeSlot].version} (${this.ota.activeSlot})`);
+    this.addEvent('INF', 'NVS', 'storage', `已加载 comm/route 位图 0x${hex2(savedMask)}`);
+    this.addEvent('WRN', 'USB', 'usb', 'PC7 默认低电平关闭 VBUS（实物电气核定前不自动供电）');
+  },
+
+  currentRamMask() {
+    let m = 0;
+    for (const p of PORT_ORDER) if (this.ports[p].enabled) m |= (1 << PORT_META[p].bit);
+    return m;
+  },
+
+  isAvailable(p) {
+    const pt = this.ports[p];
+    return !!(pt && pt.enabled && pt.ready && !pt.quarantined && !this.coreFault && !this.booting);
+  },
+
+  getTargets(src) {
+    return PORT_META[src].side === 'host' ? DSP_PORTS : HOST_PORTS;
+  },
+
+  getD6State() {
+    if (this.booting) return { mode: 'booting', label: '引导中 (灭)', reason: 'MCUboot 正在校验并选择启动镜像' };
+    if (this.ota.uploading) return { mode: 'upgrading', label: '升级中 (双闪)', reason: 'SMP UDP 1337 正在写入备用 Flash 槽' };
+    if (this.coreFault) return { mode: 'fault', label: '故障 (4 Hz)', reason: '模拟内核/时钟严重故障，业务转发已暂停' };
+    const anyIssue = !this.phy.link || this.usb.quarantined || !this.usb.powered || this.rs485.quarantined ||
+      Object.values(this.canDiag).some(c => c.state >= 3) ||
+      !this.storage.flashReady || !this.storage.vols.log.mounted || !this.storage.vols.replay.mounted ||
+      PORT_ORDER.some(p => this.ports[p].enabled && !this.ports[p].ready);
+    if (anyIssue) {
+      const reasons = [];
+      if (!this.phy.link) reasons.push('PHY 断链');
+      if (this.usb.quarantined) reasons.push('USB 过流隔离');
+      else if (!this.usb.powered) reasons.push('USB VBUS 关闭');
+      if (this.rs485.quarantined) reasons.push('RS485 隔离');
+      for (const k of ['can1', 'can2', 'can3']) if (this.canDiag[k].state >= 3) reasons.push(`${k.toUpperCase()} bus-off/stopped`);
+      if (!this.storage.vols.log.mounted || !this.storage.vols.replay.mounted) reasons.push('LittleFS 卷异常');
+      return { mode: 'degraded', label: '降级 (1 Hz)', reason: reasons.join(' · ') || '部分已启用端口未就绪' };
+    }
+    return { mode: 'normal', label: '正常 (常亮)', reason: '六口路由核心与全部已启用接口就绪' };
+  },
+
+  addEvent(level, code, iface, msg) {
+    const evt = {
+      time: nowClock(),
+      monoMs: this.uptimeMs,
+      level, code, iface, msg
+    };
+    this.events.unshift(evt);
+    if (this.events.length > 150) this.events.pop();
+    if (level === 'ERR' || level === 'WRN') this.alertCount++;
+
+    // 如果已启用原生 FS 日志后端，追加到 log.0000
+    if (this.storage.logStarted && this.storage.vols.log.mounted) {
+      let active = this.storage.vols.log.files.find(f => !f.closed);
+      if (!active) {
+        active = { name: `log.${String(this.storage.vols.log.files.length).padStart(4, '0')}`, size: 0, closed: false, mtime: evt.time, content: '' };
+        this.storage.vols.log.files.unshift(active);
+      }
+      const line = `[${String(evt.monoMs).padStart(8, '0')}ms] <${level.toLowerCase()}> ${code}: [${iface}] ${msg}\n`;
+      active.content += line;
+      active.size += line.length;
+      active.mtime = evt.time;
+    }
+
+    if (typeof onSimLog === 'function') onSimLog(evt);
+  },
+
+  setEnabled(port, enabled) {
+    const pt = this.ports[port];
+    if (!pt) return { ok: false, err: -22 };
+    if (pt.enabled === enabled) return { ok: true };
+    pt.enabled = enabled;
+    if (!enabled) {
+      if (pt.queued > 0) {
+        pt.stats.tx_purged += pt.queued;
+        pt.stats.tx_dropped += pt.queued;
+        pt.queued = 0;
+      }
+      pt.gen++;
+      this.addEvent('WRN', 'PORT_OFF', port, `管理禁用，已清空待发队列并递增代次 gen=${pt.gen}`);
+    } else {
+      pt.gen++;
+      this.addEvent('INF', 'PORT_ON', port, `管理启用（ready=${pt.ready ? 1 : 0}，使用 config save 持久化）`);
+    }
+    this.cfg.route.mask = this.currentRamMask();
+    this.cfgDirty = JSON.stringify(this.cfg) !== this.cfgSavedSnapshot;
+    return { ok: true };
+  },
+
+  setUsbPower(on) {
+    if (on) {
+      if (this.usb.quarantined || this.usb.overcurrent) {
+        this.addEvent('ERR', 'USB_REFUSE', 'usb', 'USB 处于过流/故障锁定态，拒绝开启 PC7，须系统复位恢复');
+        return { ok: false, code: '-EPERM', msg: 'USB 处于隔离锁定态，须 MCU 复位后才能开启供电' };
+      }
+      this.usb.powered = true;
+      this.usb.configured = true;
+      this.usb.dtr = true;
+      this.ports.usb.ready = true;
+      this.ports.usb.quarantined = false;
+      this.ports.usb.link.restarts++;
+      this.addEvent('INF', 'USB_PWR_ON', 'usb', 'PC7 拉高供电，CDC-ACM 仿真枚举完成 (DTR=1, ready=1)');
+      return { ok: true };
+    } else {
+      this.usb.powered = false;
+      this.usb.configured = false;
+      this.usb.dtr = false;
+      this.usb.quarantined = true; // 按 M2_USB.md：usb power off 后也锁定至复位
+      this.ports.usb.ready = false;
+      this.ports.usb.quarantined = true;
+      if (this.ports.usb.queued > 0) {
+        this.ports.usb.stats.tx_purged += this.ports.usb.queued;
+        this.ports.usb.stats.tx_dropped += this.ports.usb.queued;
+        this.ports.usb.queued = 0;
+      }
+      this.ports.usb.gen++;
+      this.addEvent('WRN', 'USB_PWR_OFF', 'usb', 'PC7 已关闭，按 M2 契约锁定至系统复位');
+      return { ok: true };
+    }
+  },
+
+  injectUsbOvercurrent() {
+    this.usb.overcurrent = true;
+    this.usb.powered = false;
+    this.usb.configured = false;
+    this.usb.dtr = false;
+    this.usb.quarantined = true;
+    this.ports.usb.ready = false;
+    this.ports.usb.quarantined = true;
+    if (this.ports.usb.queued > 0) {
+      this.ports.usb.stats.tx_purged += this.ports.usb.queued;
+      this.ports.usb.stats.tx_dropped += this.ports.usb.queued;
+      this.ports.usb.queued = 0;
+    }
+    this.ports.usb.stats.tx_errors++;
+    this.ports.usb.link.driver_error++;
+    this.ports.usb.gen++;
+    this.addEvent('ERR', 'USB_OC', 'usb', 'PC6 过流有效！已立即拉低 PC7、清空队列并锁定 USB 路由（需复位恢复）');
+  },
+
+  togglePhyLink() {
+    this.phy.link = !this.phy.link;
+    this.ports.eth.ready = this.phy.link;
+    if (!this.phy.link) {
+      this.phy.speed = 0;
+      if (this.ports.eth.queued > 0) {
+        this.ports.eth.stats.tx_purged += this.ports.eth.queued;
+        this.ports.eth.stats.tx_dropped += this.ports.eth.queued;
+        this.ports.eth.queued = 0;
+      }
+      this.ports.eth.gen++;
+      this.addEvent('ERR', 'PHY_DOWN', 'eth', 'LAN8720 PHY 链路断开，ETH 已退出扇出');
+    } else {
+      this.phy.speed = 100;
+      this.ports.eth.link.restarts++;
+      this.addEvent('INF', 'PHY_UP', 'eth', 'PHY 链路恢复 (100M/FD)，重新加入扇出');
+    }
+  },
+
+  triggerCan2BusOff() {
+    this.canDiag.can2.state = 3;
+    this.canDiag.can2.tec = 255;
+    this.canDiag.can2.rec = 96;
+    this.ports.can2.ready = false;
+    this.ports.can2.link.driver_error++;
+    if (this.ports.can2.queued > 0) {
+      this.ports.can2.stats.tx_purged += this.ports.can2.queued;
+      this.ports.can2.stats.tx_dropped += this.ports.can2.queued;
+      this.ports.can2.queued = 0;
+    }
+    this.ports.can2.gen++;
+    this.addEvent('ERR', 'CAN_BUSOFF', 'can2', 'CAN2 进入 Bus-Off (TEC=255)，启动原生 ABOM 自动恢复...');
+    setTimeout(() => {
+      if (this.canDiag.can2.state === 3) {
+        this.canDiag.can2.state = 0;
+        this.canDiag.can2.tec = 0;
+        this.canDiag.can2.rec = 0;
+        this.ports.can2.ready = true;
+        this.ports.can2.link.restarts++;
+        this.addEvent('INF', 'CAN_ABOM_OK', 'can2', 'CAN2 ABOM 恢复完成，回到 error-active 并重新加入路由');
+        refreshAllUI();
+      }
+    }, 2800);
+  },
+
+  injectMessage(src, frameBytes, opts = {}) {
+    if (!this.connected) return { ok: false, code: '-ENOTCONN', reason: '未连接到仿真目标' };
+    if (this.coreFault || this.booting) return { ok: false, code: '-ENETDOWN', reason: '核心故障或引导中，路由已暂停' };
+    const pt = this.ports[src];
+    if (!pt) return { ok: false, code: '-EINVAL', reason: '未知来源口' };
+    if (!this.isAvailable(src)) {
+      pt.stats.rx_dropped++;
+      this.pushTrace(src, 'DROP (-ENETDOWN 不可用)', 0, 0, 0, 0, frameBytes);
+      return { ok: false, code: '-ENETDOWN', reason: `${src.toUpperCase()} 当前不可用 (enabled=${pt.enabled?1:0}, ready=${pt.ready?1:0}, q=${pt.quarantined?1:0})` };
+    }
+
+    if (opts.injectTimeout) {
+      pt.link.rx_timeout++;
+      pt.link.dropped++;
+      pt.stats.rx_dropped++;
+      this.addEvent('WRN', 'RX_TIMEOUT', src, '仿真注入：重组绝对超时，已丢弃整条消息并释放缓存');
+      this.pushTrace(src, 'DROP (重组超时)', 0, 0, 0, 0, frameBytes);
+      return { ok: false, code: '-ETIMEDOUT', reason: '重组超时' };
+    }
+    if (opts.corruptOuterCrc && src === 'rs485') {
+      pt.link.crc_error++;
+      pt.link.dropped++;
+      pt.stats.validation_errors++;
+      pt.stats.rx_dropped++;
+      this.addEvent('WRN', 'RS485_CRC', 'rs485', '外层 CRC-16/MODBUS 校验失败，ADU 已丢弃');
+      this.pushTrace(src, 'DROP (外层 CRC 错)', 0, 0, 0, 0, frameBytes);
+      return { ok: false, code: '-EBADMSG', reason: 'RS485 外层 CRC-16/MODBUS 校验失败' };
+    }
+
+    const dec = ProtocolEngine.decodeUnified(frameBytes);
+    if (!dec.ok) {
+      pt.stats.validation_errors++;
+      pt.stats.rx_dropped++;
+      if (dec.code === '-EBADMSG') pt.link.crc_error++;
+      else pt.link.dropped++;
+      this.addEvent('WRN', 'BAD_FRAME', src, `${dec.code}: ${dec.reason}`);
+      this.pushTrace(src, `DROP (${dec.code})`, 0, 0, frameBytes.length > 11 ? frameBytes.length - 11 : 0, 0, frameBytes);
+      return dec;
+    }
+
+    // 统计物理帧数
+    const phyFrames = src === 'can1' || src === 'can2' || src === 'can3'
+      ? Math.ceil(dec.len / 8) + 2
+      : (src === 'rs485' ? Math.max(1, Math.ceil(dec.len / 240)) : 1);
+    pt.link.rx_frames += phyFrames;
+
+    // 对时消息 (FR-208): 仅 ETH 消费，不进入业务路由
+    if (dec.isTimeSync && src === 'eth') {
+      let epoch = 0n;
+      for (let i = 0; i < 8; i++) epoch = (epoch << 8n) | BigInt(dec.payload[i]);
+      const quality = dec.payload[8];
+      this.timeOffsetMs = Number(epoch) - this.uptimeMs;
+      this.timeSynced = true;
+      this.timeQuality = quality;
+      this.addEvent('INF', 'TIMESYNC', 'eth', `本地消费 0x0001 对时消息 (epoch=${epoch.toString()}ms, q=${quality})，未转发`);
+      this.pushTrace(src, 'LOCAL (对时消费)', dec.msgId, dec.flags, dec.len, dec.crc, frameBytes);
+      return { ok: true, localTimeSync: true, targets: [] };
+    }
+
+    // 保留 ID (0x0000..0x00FF)
+    if (dec.reserved) {
+      pt.stats.unsupported++;
+      this.addEvent('WRN', 'UNSUP_ID', src, `保留消息 ID=0x${hex4(dec.msgId)}，未转发 (unsupported++)`);
+      this.pushTrace(src, 'DROP (保留ID -ENOTSUP)', dec.msgId, dec.flags, dec.len, dec.crc, frameBytes);
+      return { ok: false, code: '-ENOTSUP', reason: `保留 ID 0x${hex4(dec.msgId)} 不进入业务路由` };
+    }
+
+    // 有效业务消息：跨侧扇出，绝不同侧互转，绝不回送源口
+    const wireLen = 11 + dec.len;
+    pt.stats.rx_messages++;
+    pt.stats.rx_bytes += wireLen;
+    pt.stats.rx_dispatched++;
+
+    const targets = this.getTargets(src);
+    const delivered = [];
+    const skipped = [];
+    for (const dst of targets) {
+      const dpt = this.ports[dst];
+      if (!this.isAvailable(dst)) {
+        skipped.push(`${dst}(不可用)`);
+        continue;
+      }
+      if (dpt.queued >= QUEUE_DEPTH) {
+        dpt.stats.tx_full++;
+        dpt.stats.tx_dropped++;
+        skipped.push(`${dst}(队列满)`);
+        continue;
+      }
+      dpt.queued++;
+      dpt.stats.tx_enqueued++;
+      delivered.push(dst);
+      // 模拟短暂物理发送完成
+      const dPhyFrames = (dst === 'can1' || dst === 'can2' || dst === 'can3')
+        ? Math.ceil(dec.len / 8) + 2
+        : (dst === 'rs485' ? Math.max(1, Math.ceil(dec.len / 240)) : 1);
+      if (dpt.queued > 0) {
+        dpt.queued = Math.max(0, dpt.queued - 1);
+        dpt.stats.tx_messages++;
+        dpt.stats.tx_bytes += wireLen;
+        dpt.link.tx_frames += dPhyFrames;
+      }
+      if (PORT_META[src].side === 'host') this.throughputHist.curH++;
+      else this.throughputHist.curD++;
+    }
+    this.totalForwarded += delivered.length;
+    const summary = delivered.length
+      ? `→ ${delivered.join(', ')}${skipped.length ? ' | 跳过: ' + skipped.join(', ') : ''}`
+      : `无可用对侧口 (${skipped.join(', ')})`;
+    this.pushTrace(src, summary, dec.msgId, dec.flags, dec.len, dec.crc, frameBytes);
+    if (typeof animateTopoPulse === 'function' && delivered.length > 0) {
+      animateTopoPulse(src, delivered);
+    }
+    return { ok: true, targets: delivered, skipped, msg: dec };
+  },
+
+  sendTimeSync() {
+    const now = BigInt(Date.now());
+    const p = new Uint8Array(9);
+    for (let i = 7; i >= 0; i--) {
+      p[i] = Number((now >> BigInt((7 - i) * 8)) & 0xFFn);
+    }
+    p[8] = 1; // quality=1
+    const enc = ProtocolEngine.encodeUnified(1, 0, 0x0001, p);
+    return this.injectMessage('eth', enc.frame);
+  },
+
+  pushTrace(src, result, msgId, flags, payLen, crc, bytes) {
+    this.traces.unshift({
+      time: nowClock(), src, result, msgId, flags, payLen, crc,
+      hexPreview: toHex(bytes.slice(0, 20)) + (bytes.length > 20 ? ` … (+${bytes.length - 20}B)` : ''),
+      asciiPreview: bytesToAscii(bytes.slice(11, 35))
+    });
+    if (this.traces.length > 60) this.traces.pop();
+  },
+
+  // 存储操作
+  storageFormat(volKey) {
+    const vol = this.storage.vols[volKey];
+    if (!vol) return { ok: false, err: -22, msg: '未知卷' };
+    if (volKey === 'log' && this.storage.logStarted) {
+      this.addEvent('ERR', 'FMT_BUSY', 'storage', '日志后端已在本次启动激活，拒绝格式化 /lfs/log (-EBUSY)，须先复位');
+      return { ok: false, err: -16, msg: 'EBUSY (-16): Reset the MCU before formatting an active log volume' };
+    }
+    vol.files = [];
+    vol.mounted = true;
+    vol.mountError = 0;
+    this.addEvent('WRN', 'FS_FORMAT', 'storage', `已擦除并重新挂载 ${vol.mount}`);
+    return { ok: true };
+  },
+
+  storageTest(volKey) {
+    const vol = this.storage.vols[volKey];
+    if (!vol || !vol.mounted) return { ok: false, err: -19, msg: '卷未挂载' };
+    if (vol.files.some(f => f.name === 'm5-check.tmp')) {
+      this.addEvent('ERR', 'FS_TEST', 'storage', `${vol.mount} 存在同名 m5-check.tmp，已保留并报错`);
+      return { ok: false, err: -17, msg: '同名文件 m5-check.tmp 已存在，拒绝覆盖' };
+    }
+    this.addEvent('INF', 'FS_TEST', 'storage', `${vol.mount}/m5-check.tmp 64B 写入/同步/回读校验通过并清理`);
+    return { ok: true };
+  },
+
+  configSave() {
+    this.storage.savedMask = this.currentRamMask();
+    this.cfg.route.mask = this.storage.savedMask;
+    this.cfgSavedSnapshot = JSON.stringify(this.cfg);
+    this.cfgDirty = false;
+    this.addEvent('INF', 'CFG_SAVE', 'nvs', `已保存 comm/route 位图 0x${hex2(this.storage.savedMask)} 到 NVS`);
+  },
+
+  configLoad() {
+    const m = this.storage.savedMask;
+    for (const p of PORT_ORDER) {
+      this.setEnabled(p, ((m >> PORT_META[p].bit) & 1) === 1);
+    }
+    this.cfg = JSON.parse(this.cfgSavedSnapshot);
+    this.cfg.route.mask = m;
+    this.cfgDirty = false;
+    this.addEvent('INF', 'CFG_LOAD', 'nvs', `已从 NVS 重载并应用位图 0x${hex2(m)}`);
+  },
+
+  configDefaults() {
+    this.cfg = defaultConfig();
+    for (const p of PORT_ORDER) this.setEnabled(p, true);
+    this.cfgDirty = JSON.stringify(this.cfg) !== this.cfgSavedSnapshot;
+    this.addEvent('WRN', 'CFG_DEF', 'nvs', '已恢复 RAM 默认值 (0x3F)，如需持久化请执行 config save');
+  },
+
+  softReset() {
+    const prevOtaState = this.ota.state;
+    const prevCandidate = this.ota.candidate;
+    this.booting = true;
+    this.addEvent('WRN', 'MCU_RESET', 'sys', '正在执行受控软复位...');
+    refreshAllUI();
+    setTimeout(() => {
+      this.init();
+      // 如果 OTA 刚标记待测且已请求复位，由 MCUboot 校验
+      if (prevOtaState === 'rebooted' && prevCandidate && prevCandidate.sigOk) {
+        const oldSlot = this.ota.activeSlot;
+        const newSlot = oldSlot === 'slot0' ? 'slot1' : 'slot0';
+        this.ota.activeSlot = newSlot;
+        this.ota.state = 'rebooted';
+        this.ota.candidate = prevCandidate;
+        this.ota.slots[newSlot].confirmed = false;
+        this.ota.slots[newSlot].pending = true;
+        this.ota.logs.push(`[MCUboot] 验签通过！切换至 ${newSlot} (${prevCandidate.version}) 测试启动 (confirmed=0)`);
+      }
+      refreshAllUI();
+      toast('ok', '仿真 MCU 复位完成', 'USB 过流锁定已清除，VBUS 恢复默认关闭，已重载 NVS 位图');
+    }, 900);
+  },
+
+  buildSelftestItems() {
+    return [
+      { name: '时钟与 Flash 分区', ref: 'DR-001', check: 'HSE bypass 8MHz→216MHz，内部双槽对齐', ok: !this.coreFault, detail: this.coreFault ? '模拟时钟/内核故障' : 'SYSCLK=216MHz, APB1=54MHz, APB2=108MHz' },
+      { name: '外部 NOR / NVS', ref: 'IF-07 / M5', check: 'W25Q256 SPI3 JEDEC/SFDP 与 comm/route', ok: this.storage.flashReady && this.storage.settingsReady, detail: `flash_ready=${this.storage.flashReady?1:0}, saved_mask=0x${hex2(this.storage.savedMask)}` },
+      { name: 'LittleFS 双卷挂载', ref: 'FR-201', check: '/lfs/log (6M) 与 /lfs/replay (16M)', ok: this.storage.vols.log.mounted && this.storage.vols.replay.mounted, detail: `log=${this.storage.vols.log.mounted?'OK':'FAIL'}, replay=${this.storage.vols.replay.mounted?'OK':'FAIL'}, log_started=${this.storage.logStarted?1:0}` },
+      { name: '以太网 PHY MDIO', ref: 'IF-01 / NFR-003', check: 'LAN8720 ID 识别与链路状态', ok: this.phy.link, warn: !this.phy.link, detail: `ID=0x${this.phy.id}, link=${this.phy.link?'UP':'DOWN'}, ${this.phy.speed}M/${this.phy.duplex}` },
+      { name: 'CAN1 / CAN2 / CAN3', ref: 'IF-02..04', check: 'bxCAN 初始化、过滤器槽与 error-active', ok: ['can1','can2','can3'].every(k => this.canDiag[k].state === 0), warn: ['can1','can2','can3'].some(k => this.canDiag[k].state > 0 && this.canDiag[k].state < 3), detail: `C1=${this.canDiag.can1.state} C2=${this.canDiag.can2.state} C3=${this.canDiag.can3.state} (500kbps)` },
+      { name: 'RS485 USART1 / PD8', ref: 'IF-05 / M4', check: '19200/8N1、DE 默认低电平、隔离状态', ok: !this.rs485.quarantined, detail: `quarantined=${this.rs485.quarantined?1:0}, addr=0x${hex2(this.cfg.rs485.boardAddr)}/0x${hex2(this.cfg.rs485.peerAddr)}` },
+      { name: 'USB VBUS 与过流保护', ref: 'IF-06 / M2', check: 'PC6 过流检测与 PC7 供电状态', ok: !this.usb.quarantined && this.usb.powered, warn: !this.usb.quarantined && !this.usb.powered, detail: `power=${this.usb.powered?1:0}, oc=${this.usb.overcurrent?1:0}, quarantined=${this.usb.quarantined?1:0}` },
+      { name: 'PE10 / D6 状态灯', ref: 'IF-09 / FR-207', check: 'GPIO 输出与状态编码联动', ok: true, detail: `当前状态: ${this.getD6State().label}` },
+      { name: 'Task Watchdog / MPU', ref: 'NFR-012 / 014', check: '硬件栈保护与看门狗心跳 (SRS 规划)', ok: !this.coreFault, detail: 'MPU_STACK_GUARD=ON, WDT 心跳正常 (仿真)' }
+    ];
+  }
+};
+
+/* ============================================================================
+ * 4. ShellEngine：模拟 Zephyr RTT/Telnet Shell 命令解析
+ * ============================================================================ */
+const SHELL_COMMANDS = [
+  'help', 'version', 'status', 'route status', 'route stats',
+  'route enable eth on', 'route enable eth off', 'route enable can1 on', 'route enable can1 off',
+  'route enable can2 on', 'route enable can2 off', 'route enable rs485 on', 'route enable rs485 off',
+  'route enable usb on', 'route enable usb off', 'route enable can3 on', 'route enable can3 off',
+  'links', 'links phy', 'links can', 'links rs485',
+  'usb status', 'usb power on', 'usb power off',
+  'storage status', 'storage retry', 'storage test log', 'storage test replay',
+  'storage log on', 'storage format log ERASE', 'storage format replay ERASE',
+  'config show', 'config save', 'config load', 'config defaults',
+  'selftest', 'kernel thread stacks', 'reset', 'clear'
+];
+
+const ShellEngine = {
+  exec(raw) {
+    const cmd = raw.trim();
+    if (!cmd) return [];
+    const parts = cmd.split(/\s+/);
+    const lines = [];
+    const out = (text, cls = '') => lines.push({ text, cls });
+    const ver = SimBoard.ota.slots[SimBoard.ota.activeSlot].version;
+
+    if (cmd === 'clear') return [{ clear: true }];
+    if (cmd === 'help') {
+      out('Available commands (SIMULATED):', 'ok');
+      out('  version | status | selftest | reset | clear');
+      out('  route status | route stats | route enable <eth|can1|can2|rs485|usb|can3> <on|off>');
+      out('  links | links phy | links can | links rs485');
+      out('  usb status | usb power <on|off>');
+      out('  storage status | storage retry | storage test <log|replay> | storage log on | storage format <log|replay> ERASE');
+      out('  config show | config save | config load | config defaults');
+      out('  kernel thread stacks');
+      return lines;
+    }
+    if (cmd === 'version') {
+      out(`bianliu_comm ${ver}; protocol=1; phase=M5 (SIMULATED)`);
+      return lines;
+    }
+    if (cmd === 'status' || cmd === 'route status') {
+      out(`phase=M5 uptime_ms=${SimBoard.uptimeMs} adapters=eth,can1,can2,can3,usb,rs485 ingress=${SimBoard.ingressPending}/${QUEUE_DEPTH}`);
+      for (const p of PORT_ORDER) {
+        const pt = SimBoard.ports[p];
+        out(`${p} enabled=${pt.enabled?1:0} ready=${pt.ready?1:0} tx_queue=${pt.queued}/${QUEUE_DEPTH}`);
+      }
+      return lines;
+    }
+    if (cmd === 'route stats') {
+      for (const p of PORT_ORDER) {
+        const s = SimBoard.ports[p].stats;
+        out(`${p} rx=${s.rx_messages} rx_bytes=${s.rx_bytes} dispatched=${s.rx_dispatched} rx_drop=${s.rx_dropped} invalid=${s.validation_errors} unsupported=${s.unsupported} ingress_full=${s.ingress_full}`);
+        out(`  queued=${s.tx_enqueued} tx=${s.tx_messages} tx_bytes=${s.tx_bytes} tx_drop=${s.tx_dropped} tx_full=${s.tx_full} tx_error=${s.tx_errors} tx_purged=${s.tx_purged}`);
+      }
+      return lines;
+    }
+    if (parts[0] === 'route' && parts[1] === 'enable' && parts.length === 4) {
+      const p = parts[2], val = parts[3];
+      if (!PORT_ORDER.includes(p) || (val !== 'on' && val !== 'off')) {
+        out('Usage: route enable <eth|can1|can2|rs485|usb|can3> <on|off>', 'err');
+      } else {
+        SimBoard.setEnabled(p, val === 'on');
+        out(`${p} enabled=${val === 'on' ? 1 : 0}; readiness is controlled by its adapter`, 'ok');
+      }
+      return lines;
+    }
+    if (cmd === 'links' || cmd === 'links status') {
+      out(`IPv4=${SimBoard.cfg.net.ip} UDP=${SimBoard.cfg.net.udpPort} peer=${SimBoard.cfg.net.peerIp}:${SimBoard.cfg.net.udpPort} CAN1/2/3 RX=0x4xx TX=0x5xx`);
+      for (const p of ['eth', 'can1', 'can2', 'can3', 'usb', 'rs485']) {
+        const l = SimBoard.ports[p].link;
+        out(`${p} rx_frames=${l.rx_frames} tx_frames=${l.tx_frames} dropped=${l.dropped} rx_timeout=${l.rx_timeout} crc_error=${l.crc_error} driver_error=${l.driver_error} tx_timeout=${l.tx_timeout} filtered=${l.filtered} restarts=${l.restarts}`);
+      }
+      return lines;
+    }
+    if (cmd === 'links phy') {
+      out(`PHY addr=${SimBoard.phy.addr} id=${SimBoard.phy.id.toLowerCase()} link=${SimBoard.phy.link?1:0} speed=${SimBoard.phy.speed} duplex=${SimBoard.phy.duplex}`);
+      return lines;
+    }
+    if (cmd === 'links can') {
+      ['can1', 'can2', 'can3'].forEach((k, idx) => {
+        const c = SimBoard.canDiag[k];
+        out(`CAN${idx+1} state=${c.state} tx_error=${c.tec} rx_error=${c.rec} clock_hz=${c.clockHz} max_std_filters=${c.maxStd} max_ext_filters=${c.maxExt}`);
+      });
+      return lines;
+    }
+    if (cmd === 'links rs485') {
+      out(`RS485 USART1 ${SimBoard.cfg.rs485.baud}/8N1 board=${SimBoard.cfg.rs485.boardAddr} peer=${SimBoard.cfg.rs485.peerAddr} DE=PD8 setup_us=${SimBoard.cfg.rs485.deSetupUs}`);
+      out(`started=${SimBoard.rs485.started?1:0} ready=${SimBoard.ports.rs485.ready?1:0} tx_active=${SimBoard.rs485.txActive?1:0} quarantined=${SimBoard.rs485.quarantined?1:0} ADU_timeout_ms=200 message_timeout_ms=2000`);
+      return lines;
+    }
+    if (cmd === 'usb status') {
+      const u = SimBoard.usb;
+      out(`USB power=${u.powered?1:0} configured=${u.configured?1:0} dtr=${u.dtr?1:0} overcurrent=${u.overcurrent?1:0} quarantined=${u.quarantined?1:0}`);
+      out('Device/Host wiring pending verification; TX means driver acceptance', 'warn');
+      return lines;
+    }
+    if (parts[0] === 'usb' && parts[1] === 'power' && parts.length === 3) {
+      if (parts[2] !== 'on' && parts[2] !== 'off') { out('Usage: usb power <on|off>', 'err'); return lines; }
+      const r = SimBoard.setUsbPower(parts[2] === 'on');
+      if (!r.ok) out(`USB power refused (${r.code}); inspect usb status; quarantine requires reset`, 'err');
+      else out(`USB power set to ${parts[2]}`, 'ok');
+      return lines;
+    }
+    if (cmd === 'storage status') {
+      const st = SimBoard.storage;
+      out(`flash_ready=${st.flashReady?1:0} settings_ready=${st.settingsReady?1:0} init_error=${st.initError} config_error=${st.configError}`);
+      out(`/lfs/log mounted=${st.vols.log.mounted?1:0} mount_error=${st.vols.log.mountError}`);
+      out(`/lfs/replay mounted=${st.vols.replay.mounted?1:0} mount_error=${st.vols.replay.mountError}`);
+      out(`log_started=${st.logStarted?1:0}`);
+      return lines;
+    }
+    if (cmd === 'storage retry') {
+      SimBoard.storage.flashReady = true;
+      SimBoard.storage.vols.log.mounted = true;
+      SimBoard.storage.vols.replay.mounted = true;
+      out('Storage initialization retry completed (SIMULATED)', 'ok');
+      return lines;
+    }
+    if (cmd === 'storage log on') {
+      SimBoard.storage.logStarted = true;
+      SimBoard.addEvent('INF', 'LOG_FS', 'storage', '已启用原生 LOG_BACKEND_FS，/lfs/log 格式化已锁定至复位');
+      out('File logging enabled, log formatting requires MCU reset', 'ok');
+      return lines;
+    }
+    if (parts[0] === 'storage' && parts[1] === 'test' && parts.length === 3) {
+      const r = SimBoard.storageTest(parts[2]);
+      if (r.ok) out(`/lfs/${parts[2]} read/write/sync check passed`, 'ok');
+      else out(`Storage read/write check failed (${r.msg})`, 'err');
+      return lines;
+    }
+    if (parts[0] === 'storage' && parts[1] === 'format') {
+      if (parts.length !== 4 || (parts[2] !== 'log' && parts[2] !== 'replay') || parts[3] !== 'ERASE') {
+        out('Usage storage format <log|replay> ERASE', 'err');
+      } else {
+        const r = SimBoard.storageFormat(parts[2]);
+        if (r.ok) out(`/lfs/${parts[2]} formatted and mounted`, 'ok');
+        else out(`Format failed (${r.msg})`, 'err');
+      }
+      return lines;
+    }
+    if (cmd === 'config show') {
+      out(`current_mask=0x${hex2(SimBoard.currentRamMask())} saved_mask=0x${hex2(SimBoard.storage.savedMask)} settings_ready=${SimBoard.storage.settingsReady?1:0} config_error=${SimBoard.storage.configError}`);
+      out('Mask bit order eth,can1,can2,rs485,usb,can3');
+      return lines;
+    }
+    if (cmd === 'config save') { SimBoard.configSave(); out('Port enable state saved to NVS', 'ok'); return lines; }
+    if (cmd === 'config load') { SimBoard.configLoad(); out('Saved port enable state applied', 'ok'); return lines; }
+    if (cmd === 'config defaults') { SimBoard.configDefaults(); out('Default port enable state applied, use config save to persist', 'ok'); return lines; }
+    if (cmd === 'selftest') {
+      const items = SimBoard.buildSelftestItems();
+      for (const it of items) {
+        const st = it.ok ? 'PASS' : (it.warn ? 'WARN' : 'FAIL');
+        out(`[${st}] ${it.name}: ${it.detail}`, it.ok ? 'ok' : (it.warn ? 'warn' : 'err'));
+      }
+      return lines;
+    }
+    if (cmd === 'kernel thread stacks') {
+      out('comm_router   STACK: unused 2140 / 4096 (47%)  [SIMULATED]');
+      out('can_rx        STACK: unused 1988 / 4096 (51%)  [SIMULATED]');
+      out('can1_tx       STACK: unused 2412 / 4096 (41%)  [SIMULATED]');
+      out('can2_tx       STACK: unused 2412 / 4096 (41%)  [SIMULATED]');
+      out('can3_tx       STACK: unused 2356 / 4096 (42%)  [SIMULATED]');
+      out('rs485_worker  STACK: unused 1844 / 4096 (54%)  [SIMULATED]');
+      out('usb_worker    STACK: unused 2208 / 4096 (46%)  [SIMULATED]');
+      out('storage_cmd   STACK: unused 1680 / 4096 (58%)  [SIMULATED]');
+      return lines;
+    }
+    if (cmd === 'reset') {
+      SimBoard.softReset();
+      out('System reset triggered...', 'warn');
+      return lines;
+    }
+    out(`Unknown command: ${cmd} (type 'help')`, 'err');
+    return lines;
+  }
+};
+
+/* ============================================================================
+ * 5. 全局 UI 基础设施（Toast / Modal / Nav / Pivot / Theme）
+ * ============================================================================ */
+function $(id) { return document.getElementById(id); }
+
+function toast(type, title, msg) {
+  const host = $('toastHost');
+  const el = document.createElement('div');
+  el.className = `toast ${type}`;
+  el.innerHTML = `<div class="toast-body"><div class="toast-title">${esc(title)}</div>${msg ? `<div class="toast-msg">${esc(msg)}</div>` : ''}</div><button class="toast-close" aria-label="关闭">×</button>`;
+  el.querySelector('.toast-close').onclick = () => el.remove();
+  host.appendChild(el);
+  setTimeout(() => { if (el.parentNode) el.remove(); }, 4200);
+}
+
+let modalOnClose = null;
+function openModal({ title, bodyHtml, buttons = [], wide = false, onClose = null }) {
+  $('modalTitle').textContent = title;
+  $('modalBody').innerHTML = bodyHtml;
+  $('modalDialog').className = 'modal-dialog' + (wide ? ' wide' : '');
+  const foot = $('modalFoot');
+  foot.innerHTML = '';
+  for (const b of buttons) {
+    const btn = document.createElement('button');
+    btn.className = 'btn ' + (b.cls || '');
+    btn.textContent = b.text;
+    btn.onclick = () => {
+      if (b.onClick) {
+        const res = b.onClick();
+        if (res === false) return;
+      }
+      closeModal();
+    };
+    foot.appendChild(btn);
+  }
+  modalOnClose = onClose;
+  $('modalBackdrop').classList.add('open');
+}
+function closeModal() {
+  $('modalBackdrop').classList.remove('open');
+  if (modalOnClose) { modalOnClose(); modalOnClose = null; }
+}
+$('modalCloseBtn').onclick = closeModal;
+$('modalBackdrop').addEventListener('click', e => { if (e.target === $('modalBackdrop')) closeModal(); });
+
+function confirmDialog(title, html, confirmText, confirmCls, onConfirm) {
+  openModal({
+    title,
+    bodyHtml: html,
+    buttons: [
+      { text: '取消', cls: '' },
+      { text: confirmText, cls: confirmCls || 'btn-primary', onClick: onConfirm }
+    ]
+  });
+}
+
+function confirmEraseDialog(volKey) {
+  openModal({
+    title: `格式化 /lfs/${volKey}（不可逆操作）`,
+    bodyHtml: `
+      <div class="info-banner err" style="margin-bottom:10px;">
+        <span>该操作将擦除 <strong class="mono">/lfs/${esc(volKey)}</strong> 中的全部文件并重新挂载。请在操作前备份所需日志或回放文件。</span>
+      </div>
+      <div class="form-field">
+        <label class="form-label">请输入大写 <strong class="mono">ERASE</strong> 以确认执行：</label>
+        <input class="input mono" id="eraseConfirmInput" placeholder="ERASE" autocomplete="off">
+        <span class="field-err" id="eraseConfirmErr"></span>
+      </div>`,
+    buttons: [
+      { text: '取消' },
+      {
+        text: '确认擦除并格式化',
+        cls: 'btn-danger',
+        onClick: () => {
+          const v = $('eraseConfirmInput').value.trim();
+          if (v !== 'ERASE') { $('eraseConfirmErr').textContent = '请输入精确的大写 ERASE'; return false; }
+          const r = SimBoard.storageFormat(volKey);
+          if (r.ok) toast('ok', `格式化完成`, `/lfs/${volKey} 已擦除并重新挂载`);
+          else toast('err', `格式化被拒绝`, r.msg);
+          refreshAllUI();
+          return true;
+        }
+      }
+    ]
+  });
+}
+
+function openMappingModal() {
+  openModal({
+    title: '里程碑能力边界 & ElaWidgetTools 组件映射表',
+    wide: true,
+    bodyHtml: `
+      <p class="text-muted" style="margin-top:0;">本 HTML 原型严格对齐仓库现有 <code>desktop/third_party/ElaWidgetTools</code> 的 WinUI 3 Fluent 色表与控件架构，并明确标注 M0–M5 已实现基线与 SRS M6+ 规划范围。</p>
+      <h3 style="font-size:13px;margin:12px 0 6px;">1. 固件阶段能力矩阵</h3>
+      <div class="table-wrap"><table>
+        <thead><tr><th>能力模块</th><th>阶段</th><th>原型状态</th><th>说明</th></tr></thead>
+        <tbody>
+          <tr><td>统一消息 / 六口路由核</td><td><span class="badge badge-m5">M0</span></td><td>仿真 + 真实编解码</td><td>同侧隔离、深度 16、代次失效</td></tr>
+          <tr><td>IPv4 UDP ↔ CAN3</td><td><span class="badge badge-m5">M1</span></td><td>仿真 + 真实编解码</td><td>192.0.2.1:4242 ↔ .2:4242；CAN 0x4xx/0x5xx</td></tr>
+          <tr><td>USB CDC-ACM (PC6/PC7)</td><td><span class="badge badge-m5">M2</span></td><td>仿真</td><td>默认关 VBUS；过流锁定至系统复位</td></tr>
+          <tr><td>CAN1 / CAN2 / CAN3</td><td><span class="badge badge-m5">M3</span></td><td>仿真</td><td>独立 TX 线程与 Filter Bank；ABOM 恢复</td></tr>
+          <tr><td>USART1 RS485 (PD8)</td><td><span class="badge badge-m5">M4</span></td><td>仿真 + 真实编解码</td><td>19200/8N1 透明 RTU-ADU (0x64) 双层 CRC</td></tr>
+          <tr><td>SPI3 NOR / NVS / LittleFS</td><td><span class="badge badge-m5">M5</span></td><td>仿真</td><td>comm/route 位图持久化；log/replay 双卷</td></tr>
+          <tr><td>MCUmgr FS / OTA / Telnet / 对时 / WDT</td><td><span class="badge badge-plan">SRS M6+</span></td><td>规划演示</td><td>原型提供完整闭环交互，待后续固件实现</td></tr>
+        </tbody>
+      </table></div>
+      <h3 style="font-size:13px;margin:14px 0 6px;">2. Qt 6 + ElaWidgetTools 1-to-1 控件映射</h3>
+      <div class="table-wrap"><table>
+        <thead><tr><th>原型组件</th><th>Qt / ElaWidgetTools 类名</th><th>用途</th></tr></thead>
+        <tbody>
+          <tr><td>主窗口壳层</td><td><code>ElaWindow</code></td><td>侧边导航、标题栏、中央内容区</td></tr>
+          <tr><td>顶部标题栏</td><td><code>ElaAppBar</code> / <code>ElaIconButton</code></td><td>连接选择、D6 状态灯、主题切换</td></tr>
+          <tr><td>左侧可折叠导航</td><td><code>ElaNavigationBar</code></td><td>8 大模块导航与分组</td></tr>
+          <tr><td>底部状态栏</td><td><code>ElaStatusBar</code></td><td>连接、可用端口、uptime 与告警数</td></tr>
+          <tr><td>页面卡片与分组</td><td><code>ElaScrollPage</code> / <code>ElaScrollPageArea</code></td><td>圆角卡片容器</td></tr>
+          <tr><td>页签切换</td><td><code>ElaPivot</code> + <code>QStackedWidget</code></td><td>统计/链路、编码视图、FS 卷切换</td></tr>
+          <tr><td>开关 / 输入 / 选择</td><td><code>ElaToggleSwitch</code> / <code>ElaLineEdit</code> / <code>ElaComboBox</code> / <code>ElaPushButton</code></td><td>端口开关、表单配置、报文构造</td></tr>
+          <tr><td>数据表格</td><td><code>ElaTableView</code></td><td>统计、矩阵、抓包、文件与引脚表</td></tr>
+          <tr><td>终端 / 通知 / 弹窗</td><td><code>ElaPlainTextEdit</code> / <code>ElaMessageBar</code> / <code>ElaContentDialog</code></td><td>Shell 终端、Toast、高危操作确认</td></tr>
+          <tr><td>主题切换</td><td><code>ElaTheme</code> (<code>Light</code> / <code>Dark</code>)</td><td>色表直接源自 <code>ElaThemePrivate.cpp</code></td></tr>
+        </tbody>
+      </table></div>
+    `,
+    buttons: [{ text: '关闭', cls: 'btn-primary' }]
+  });
+}
+
+function switchPage(page) {
+  document.querySelectorAll('.nav-item[data-page]').forEach(el => {
+    el.classList.toggle('active', el.dataset.page === page);
+  });
+  document.querySelectorAll('.page-section').forEach(sec => {
+    sec.classList.toggle('active', sec.id === `page-${page}`);
+  });
+  refreshAllUI();
+}
+
+// 导航与页签绑定
+document.querySelectorAll('.nav-item[data-page]').forEach(el => {
+  el.addEventListener('click', () => switchPage(el.dataset.page));
+});
+$('btnToggleNav').onclick = () => $('appBody').classList.toggle('nav-collapsed');
+$('btnOpenMapping').onclick = openMappingModal;
+$('btnOpenMappingInline').onclick = openMappingModal;
+
+document.querySelectorAll('.pivot').forEach(pivot => {
+  const grp = pivot.dataset.pivotGroup;
+  if (!grp) return;
+  pivot.querySelectorAll('.pivot-tab').forEach(tab => {
+    tab.addEventListener('click', () => {
+      pivot.querySelectorAll('.pivot-tab').forEach(t => t.classList.toggle('active', t === tab));
+      document.querySelectorAll(`.pivot-panel[data-pivot-group="${grp}"]`).forEach(panel => {
+        panel.classList.toggle('active', panel.dataset.panel === tab.dataset.tab);
+      });
+    });
+  });
+});
+
+// 主题切换
+function setTheme(mode) {
+  document.documentElement.setAttribute('data-theme', mode);
+  $('iconTheme').innerHTML = mode === 'dark'
+    ? '<circle cx="10" cy="10" r="3.5"/><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4"/>'
+    : '<path d="M17 11.5A7.5 7.5 0 0 1 8.5 3a7.5 7.5 0 1 0 8.5 8.5z"/>';
+}
+$('btnThemeToggle').onclick = () => {
+  const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+  setTheme(next);
+  toast('info', `已切换至 ${next === 'dark' ? '深色' : '浅色'} 主题`, '色表对齐 ElaThemePrivate.cpp');
+};
+
+// 顶栏按钮
+$('btnConnect').onclick = () => {
+  SimBoard.connected = !SimBoard.connected;
+  refreshAllUI();
+  toast(SimBoard.connected ? 'ok' : 'warn', SimBoard.connected ? '已连接内置仿真板卡' : '已断开仿真连接', '仅影响本地原型仿真');
+};
+$('btnAutoTraffic').onclick = () => {
+  SimBoard.autoTraffic = !SimBoard.autoTraffic;
+  refreshAllUI();
+};
+$('btnResetSim').onclick = () => confirmDialog('重置仿真状态', '将清空全部临时计数、抓包与故障状态并重启仿真板卡。是否继续？', '确认重置', 'btn-warn', () => {
+  SimBoard.storage.savedMask = 0x3F;
+  SimBoard.init();
+  refreshAllUI();
+  toast('ok', '已重置仿真', '所有状态恢复初始 M5 基线');
+});
+$('sbAlerts').onclick = () => { switchPage('overview'); $('evtFilter').value = 'WRN'; renderOverview(); };
+
+/* ============================================================================
+ * 6. 页面渲染：总览与拓扑
+ * ============================================================================ */
+const TOPO_NODES = {
+  eth:   { x: 30,  y: 22,  w: 228, h: 56, side: 'host' },
+  can1:  { x: 30,  y: 92,  w: 228, h: 56, side: 'host' },
+  can2:  { x: 30,  y: 162, w: 228, h: 56, side: 'host' },
+  rs485: { x: 30,  y: 232, w: 228, h: 56, side: 'host' },
+  usb:   { x: 722, y: 80,  w: 228, h: 64, side: 'dsp'  },
+  can3:  { x: 722, y: 170, w: 228, h: 64, side: 'dsp'  }
+};
+const ROUTER_BOX = { x: 382, y: 92, w: 216, h: 126 };
+
+function wirePath(port) {
+  const n = TOPO_NODES[port];
+  const rMidY = ROUTER_BOX.y + ROUTER_BOX.h / 2;
+  if (n.side === 'host') {
+    const sx = n.x + n.w, sy = n.y + n.h / 2;
+    const ex = ROUTER_BOX.x, ey = rMidY + (sy - rMidY) * 0.42;
+    const cx = (sx + ex) / 2;
+    return `M ${sx} ${sy} C ${cx} ${sy}, ${cx} ${ey}, ${ex} ${ey}`;
+  } else {
+    const sx = ROUTER_BOX.x + ROUTER_BOX.w, sy = rMidY + ((n.y + n.h / 2) - rMidY) * 0.42;
+    const ex = n.x, ey = n.y + n.h / 2;
+    const cx = (sx + ex) / 2;
+    return `M ${sx} ${sy} C ${cx} ${sy}, ${cx} ${ey}, ${ex} ${ey}`;
+  }
+}
+
+function renderTopology() {
+  const svg = $('topoSvg');
+  const d6 = SimBoard.getD6State();
+  const availCount = PORT_ORDER.filter(p => SimBoard.isAvailable(p)).length;
+  $('topoIngressBadge').textContent = `入口队列: ${SimBoard.ingressPending} / ${QUEUE_DEPTH}`;
+  $('topoActiveBadge').textContent = `可用端口: ${availCount} / 6`;
+
+  let out = `<defs>
+    <filter id="glow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="2.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>`;
+  // 分组背景标签
+  out += `<text x="30" y="14" font-size="11" font-weight="600" fill="var(--text-secondary)">上位机侧（同侧不互转）</text>`;
+  out += `<text x="722" y="64" font-size="11" font-weight="600" fill="var(--text-secondary)">DSP 侧（同侧不互转）</text>`;
+
+  // 连线
+  for (const p of PORT_ORDER) {
+    const avail = SimBoard.isAvailable(p);
+    const pt = SimBoard.ports[p];
+    const cls = avail ? 'topo-wire' : 'topo-wire blocked';
+    out += `<path id="wire-${p}" class="${cls}" d="${wirePath(p)}" data-port="${p}"/>`;
+  }
+
+  // 中央路由内核
+  const rColor = SimBoard.coreFault ? 'var(--err)' : 'var(--accent)';
+  out += `<g>
+    <rect x="${ROUTER_BOX.x}" y="${ROUTER_BOX.y}" width="${ROUTER_BOX.w}" height="${ROUTER_BOX.h}" rx="12"
+      fill="var(--bg-card-solid)" stroke="${rColor}" stroke-width="2"/>
+    <text x="${ROUTER_BOX.x + 108}" y="${ROUTER_BOX.y + 30}" text-anchor="middle" font-size="14" font-weight="700" fill="var(--text-primary)">六口双向路由核</text>
+    <text x="${ROUTER_BOX.x + 108}" y="${ROUTER_BOX.y + 50}" text-anchor="middle" font-size="11" fill="var(--text-secondary)">Host ↔ DSP Fan-out · Q=16</text>
+    <rect x="${ROUTER_BOX.x + 28}" y="${ROUTER_BOX.y + 66}" width="160" height="22" rx="11" fill="var(--bg-subtle-hover)"/>
+    <text x="${ROUTER_BOX.x + 108}" y="${ROUTER_BOX.y + 81}" text-anchor="middle" font-size="11" class="mono" fill="var(--text-primary)">累计扇出: ${SimBoard.totalForwarded}</text>
+    <text x="${ROUTER_BOX.x + 108}" y="${ROUTER_BOX.y + 108}" text-anchor="middle" font-size="10.5" fill="var(--text-secondary)">D6: ${esc(d6.label)}</text>
+  </g>`;
+
+  // 端口节点
+  for (const p of PORT_ORDER) {
+    const n = TOPO_NODES[p];
+    const pt = SimBoard.ports[p];
+    const meta = PORT_META[p];
+    const avail = SimBoard.isAvailable(p);
+    const sel = SimBoard.selectedPort === p;
+    const dotColor = pt.quarantined ? 'var(--err)' : (avail ? 'var(--ok)' : (pt.enabled ? 'var(--warn)' : 'var(--text-disabled)'));
+    const stroke = sel ? 'var(--accent)' : (pt.quarantined ? 'var(--err)' : 'var(--border-divider)');
+    const qPct = Math.min(100, Math.round((pt.queued / QUEUE_DEPTH) * 100));
+    const stateTag = pt.quarantined ? '隔离锁定' : (!pt.enabled ? '已禁用' : (!pt.ready ? '未就绪' : '就绪'));
+    out += `<g class="topo-node-box" data-select-port="${p}">
+      <rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="8"
+        fill="var(--bg-card-solid)" stroke="${stroke}" stroke-width="${sel ? 2.2 : 1.2}"/>
+      <circle cx="${n.x + 16}" cy="${n.y + 20}" r="5" fill="${dotColor}"/>
+      <text x="${n.x + 28}" y="${n.y + 24}" font-size="13" font-weight="600" fill="var(--text-primary)">${meta.label}</text>
+      <text x="${n.x + n.w - 10}" y="${n.y + 23}" text-anchor="end" font-size="10.5" fill="${dotColor}" font-weight="600">${stateTag}</text>
+      <text x="${n.x + 12}" y="${n.y + 41}" font-size="10.5" class="mono" fill="var(--text-secondary)">RX:${pt.stats.rx_messages} TX:${pt.stats.tx_messages} G:${pt.gen}</text>
+      <rect x="${n.x + 12}" y="${n.y + n.h - 9}" width="${n.w - 24}" height="4" rx="2" fill="var(--border-subtle)"/>
+      <rect x="${n.x + 12}" y="${n.y + n.h - 9}" width="${Math.round((n.w - 24) * qPct / 100)}" height="4" rx="2" fill="var(--accent)"/>
+    </g>`;
+  }
+
+  out += `<g id="pulseLayer"></g>`;
+  svg.innerHTML = out;
+
+  svg.querySelectorAll('[data-select-port]').forEach(g => {
+    g.onclick = () => {
+      SimBoard.selectedPort = g.dataset.selectPort;
+      renderTopology();
+    };
+  });
+
+  // 下方快检卡片
+  const sp = SimBoard.selectedPort;
+  const pt = SimBoard.ports[sp];
+  const meta = PORT_META[sp];
+  const avail = SimBoard.isAvailable(sp);
+  $('topoInspector').innerHTML = `
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px 12px;border-radius:6px;background:var(--bg-subtle-hover);border:1px solid var(--border-subtle);">
+      <div style="min-width:240px;">
+        <div class="flex-row" style="gap:7px;">
+          <strong>${meta.label}</strong>
+          <span class="badge ${meta.side === 'host' ? 'badge-accent' : 'badge-neutral'}">${meta.side === 'host' ? '上位机侧' : 'DSP 侧'}</span>
+          <span class="badge ${avail ? 'badge-ok' : (pt.quarantined ? 'badge-err' : 'badge-warn')}">${pt.quarantined ? '故障隔离锁定' : (avail ? '参与双向扇出' : '已退出路由')}</span>
+          <span class="text-muted mono" style="font-size:11px;">gen=${pt.gen}</span>
+        </div>
+        <div class="text-muted" style="font-size:11.5px;margin-top:3px;">${esc(meta.hw)} · ${esc(meta.proto)} · 引脚: <span class="mono">${esc(meta.pins)}</span></div>
+      </div>
+      <div class="flex-row">
+        <button class="btn btn-xs" id="inspToggleEn">${pt.enabled ? '管理禁用 (off)' : '管理启用 (on)'}</button>
+        ${sp === 'usb' ? `<button class="btn btn-xs btn-warn" id="inspUsbPwr">${SimBoard.usb.powered ? '关闭 VBUS' : '开启 VBUS'}</button>` : ''}
+        <button class="btn btn-xs btn-primary" id="inspJumpDebug">在消息调试页从此口发送</button>
+      </div>
+    </div>`;
+  $('inspToggleEn').onclick = () => { SimBoard.setEnabled(sp, !pt.enabled); refreshAllUI(); };
+  if ($('inspUsbPwr')) $('inspUsbPwr').onclick = () => handleUsbPowerClick(!SimBoard.usb.powered);
+  $('inspJumpDebug').onclick = () => {
+    $('mlSource').value = sp;
+    updateMsgLabTargetHint();
+    switchPage('msglab');
+  };
+}
+
+function animateTopoPulse(src, dsts) {
+  const layer = document.getElementById('pulseLayer');
+  const srcWire = document.getElementById(`wire-${src}`);
+  if (!layer || !srcWire || !document.getElementById('page-overview').classList.contains('active')) return;
+  const flashWire = (el, delay = 0) => {
+    if (!el) return;
+    setTimeout(() => {
+      el.classList.add('active-route');
+      setTimeout(() => el.classList.remove('active-route'), 380);
+    }, delay);
+  };
+  const spawnDot = (pathEl, reverse, color, delay = 0) => {
+    if (!pathEl || typeof pathEl.getTotalLength !== 'function') return;
+    const len = pathEl.getTotalLength();
+    setTimeout(() => {
+      const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      c.setAttribute('r', '4.2');
+      c.setAttribute('fill', color);
+      c.setAttribute('filter', 'url(#glow)');
+      layer.appendChild(c);
+      const t0 = performance.now();
+      const dur = 320;
+      const step = now => {
+        const p = Math.min(1, (now - t0) / dur);
+        const pos = pathEl.getPointAtLength(reverse ? len * (1 - p) : len * p);
+        c.setAttribute('cx', pos.x);
+        c.setAttribute('cy', pos.y);
+        if (p < 1) requestAnimationFrame(step);
+        else c.remove();
+      };
+      requestAnimationFrame(step);
+    }, delay);
+  };
+  const revSrc = PORT_META[src].side === 'dsp';
+  flashWire(srcWire, 0);
+  spawnDot(srcWire, revSrc, '#0067C0', 0);
+  for (const dst of dsts) {
+    const dw = document.getElementById(`wire-${dst}`);
+    flashWire(dw, 180);
+    spawnDot(dw, PORT_META[dst].side === 'host', '#0F7B0F', 180);
+  }
+}
+
+function renderOverview() {
+  const d6 = SimBoard.getD6State();
+  const activeSlot = SimBoard.ota.slots[SimBoard.ota.activeSlot];
+  const syncText = SimBoard.timeSynced
+    ? new Date(SimBoard.uptimeMs + SimBoard.timeOffsetMs).toLocaleTimeString('zh-CN', { hour12: false })
+    : '未同步';
+  $('overviewKpis').innerHTML = `
+    <div class="kpi-card">
+      <div class="kpi-label"><span>运行状态 & D6 灯态</span><span class="mono">PE10</span></div>
+      <div class="kpi-value"><span class="d6-dot ${d6.mode}" style="width:11px;height:11px;"></span>${esc(d6.label)}</div>
+      <div class="kpi-meta">${esc(d6.reason)}</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label"><span>固件版本 / 启动槽</span><span class="badge badge-ok" style="font-size:10px;">${activeSlot.confirmed ? 'confirmed' : 'testing'}</span></div>
+      <div class="kpi-value mono">${esc(activeSlot.version)}</div>
+      <div class="kpi-meta">${SimBoard.ota.activeSlot} (${activeSlot.addr}) · BIN 253.8 / 384 KiB</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label"><span>时间基准 (FR-208)</span><span class="badge ${SimBoard.timeSynced ? 'badge-ok' : 'badge-warn'}" style="font-size:10px;">${SimBoard.timeSynced ? '已对时' : '相对时间'}</span></div>
+      <div class="kpi-value mono">${esc(syncText)}</div>
+      <div class="kpi-meta mono">uptime=${Math.round(SimBoard.uptimeMs / 1000)}s (无 RTC/LSE)</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label"><span>内存与存储 snapshot</span><span class="mono">M5</span></div>
+      <div class="kpi-value mono">272.5 <span style="font-size:12px;font-weight:400;color:var(--text-secondary);">/ 384 KiB SRAM</span></div>
+      <div class="kpi-meta">DTCM 0/128 KiB · NOR ${SimBoard.storage.flashReady ? 'W25Q256 就绪' : '异常'}</div>
+    </div>`;
+
+  renderTopology();
+
+  const filter = $('evtFilter').value;
+  const list = SimBoard.events.filter(e => filter === 'all' || e.level === filter).slice(0, 30);
+  $('overviewEvents').innerHTML = list.length
+    ? list.map(e => {
+        const cls = e.level === 'ERR' ? 'badge-err' : (e.level === 'WRN' ? 'badge-warn' : 'badge-neutral');
+        return `<div class="event-row">
+          <span class="mono text-muted">${esc(e.time)}</span>
+          <span class="badge ${cls}" style="justify-content:center;">${esc(e.level)}</span>
+          <span class="mono" style="font-weight:600;">${esc(e.iface)}</span>
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(e.msg)}">[${esc(e.code)}] ${esc(e.msg)}</span>
+        </div>`;
+      }).join('')
+    : '<div class="text-muted" style="padding:16px;text-align:center;">暂无符合筛选条件的事件</div>';
+}
+
+function handleUsbPowerClick(turnOn) {
+  if (turnOn) {
+    confirmDialog(
+      '确认开启 USB VBUS 供电 (PC7)',
+      `<div class="info-banner warn" style="margin-bottom:8px;"><span><strong>M2 电气安全提示：</strong>实物板卡须先核对 USB 主从职责与 VBUS 电源网络，确认未将 PC VBUS 与板上供电并接。</span></div><p style="margin:0;">将在仿真环境中拉高 PC7 并枚举 CDC-ACM（模拟 DSP 连接）。</p>`,
+      '确认开启 (usb power on)',
+      'btn-warn',
+      () => {
+        const r = SimBoard.setUsbPower(true);
+        if (r.ok) toast('ok', 'USB 已开启供电', 'CDC-ACM 仿真就绪，已加入 DSP 侧扇出');
+        else toast('err', '拒绝开启 USB 供电', r.msg);
+        refreshAllUI();
+      }
+    );
+  } else {
+    SimBoard.setUsbPower(false);
+    toast('warn', 'USB 已关闭并锁定', '按 M2 规范，关闭后须系统复位才可再次开启');
+    refreshAllUI();
+  }
+}
+
+// 场景快捷按钮绑定
+$('btnQuickSync').onclick = () => { SimBoard.sendTimeSync(); refreshAllUI(); toast('ok', '对时消息已消费', '0x0001 未进入六口扇出'); };
+$('btnQuickPing').onclick = () => {
+  const pay = new Uint8Array([0xAA, 0x55, 0x01, 0x02, 0x03, 0x04, 0xDE, 0xAD]);
+  const enc = ProtocolEngine.encodeUnified(1, 1, 0x1001, pay);
+  const r = SimBoard.injectMessage('eth', enc.frame);
+  refreshAllUI();
+  toast(r.ok ? 'ok' : 'warn', r.ok ? 'ETH → DSP 测帧已注入' : '注入被拒绝', r.ok ? `已扇出至: ${r.targets.join(', ') || '无可用口'}` : r.reason);
+};
+$('evtFilter').onchange = renderOverview;
+$('btnClearEvents').onclick = () => { SimBoard.events = []; SimBoard.alertCount = 0; refreshAllUI(); };
+
+document.querySelectorAll('[data-scenario]').forEach(btn => {
+  btn.onclick = () => {
+    const s = btn.dataset.scenario;
+    if (s === 'eth-to-dsp') {
+      const p = new Uint8Array(24); for (let i = 0; i < 24; i++) p[i] = (i * 7 + 3) & 0xFF;
+      const r = SimBoard.injectMessage('eth', ProtocolEngine.encodeUnified(1, 0, 0x2001, p).frame);
+      toast(r.ok ? 'ok' : 'warn', 'ETH → DSP 24B', r.ok ? `送达: ${r.targets.join(', ') || '无'}` : r.reason);
+    } else if (s === 'can3-to-host') {
+      const p = new Uint8Array(16); for (let i = 0; i < 16; i++) p[i] = 0xA0 + i;
+      const r = SimBoard.injectMessage('can3', ProtocolEngine.encodeUnified(1, 1, 0x3002, p).frame);
+      toast(r.ok ? 'ok' : 'warn', 'CAN3 → 上位机 16B', r.ok ? `送达: ${r.targets.join(', ') || '无'}` : r.reason);
+    } else if (s === 'usb-power-on') {
+      handleUsbPowerClick(true); return;
+    } else if (s === 'usb-oc') {
+      SimBoard.injectUsbOvercurrent();
+      toast('err', '已注入 PC6 过流故障', 'PC7 已关闭且 USB 锁定至系统复位');
+    } else if (s === 'phy-toggle') {
+      SimBoard.togglePhyLink();
+      toast(SimBoard.phy.link ? 'ok' : 'err', SimBoard.phy.link ? 'PHY 链路已恢复' : 'PHY 链路已断开', 'D6 状态已联动更新');
+    } else if (s === 'can2-busoff') {
+      SimBoard.triggerCan2BusOff();
+      toast('err', 'CAN2 进入 Bus-Off', '将在 2.8s 后模拟原生 ABOM 自动恢复');
+    } else if (s === 'core-fault') {
+      SimBoard.coreFault = !SimBoard.coreFault;
+      SimBoard.addEvent(SimBoard.coreFault ? 'ERR' : 'INF', 'CORE_FAULT', 'sys', SimBoard.coreFault ? '模拟内核故障，业务转发停止，D6 4Hz 快闪' : '已清除内核故障');
+    } else if (s === 'sync-time') {
+      SimBoard.sendTimeSync();
+      toast('ok', '对时消息已消费', '0x0001 本地更新 Epoch 偏移');
+    } else if (s === 'mcu-reset') {
+      confirmDialog('执行 MCU 软复位', '将模拟执行系统复位：清除 USB 过流锁与 RAM 临时状态，并重新加载 NVS 配置。', '确认复位', 'btn-warn', () => SimBoard.softReset());
+      return;
+    }
+    refreshAllUI();
+  };
+});
+
+/* ============================================================================
+ * 7. 页面渲染：路由与统计
+ * ============================================================================ */
+function renderRouting() {
+  $('nvsRamMask').textContent = '0x' + hex2(SimBoard.currentRamMask());
+  $('nvsSavedMask').textContent = '0x' + hex2(SimBoard.storage.savedMask);
+  const uBtn = $('btnRtUsbPower');
+  if (SimBoard.usb.quarantined) {
+    uBtn.textContent = '已锁定 (需复位)';
+    uBtn.disabled = true;
+    $('rtUsbHint').textContent = SimBoard.usb.overcurrent ? 'PC6 过流锁存中' : '关闭后锁定中';
+  } else if (SimBoard.usb.powered) {
+    uBtn.textContent = 'usb power off';
+    uBtn.disabled = false;
+    $('rtUsbHint').textContent = 'VBUS=ON · configured=1 · DTR=1';
+  } else {
+    uBtn.textContent = 'usb power on';
+    uBtn.disabled = false;
+    $('rtUsbHint').textContent = '默认 VBUS 关闭，未枚举';
+  }
+
+  $('routeMatrixBody').innerHTML = PORT_ORDER.map(p => {
+    const pt = SimBoard.ports[p];
+    const m = PORT_META[p];
+    const av = SimBoard.isAvailable(p);
+    const qPct = Math.round((pt.queued / QUEUE_DEPTH) * 100);
+    return `<tr>
+      <td><strong class="mono">${m.label}</strong></td>
+      <td><span class="badge ${m.side === 'host' ? 'badge-accent' : 'badge-neutral'}">${m.side === 'host' ? '上位机侧' : 'DSP 侧'}</span></td>
+      <td><label class="switch"><input type="checkbox" data-port-en="${p}" ${pt.enabled ? 'checked' : ''}><span class="switch-track"></span></label></td>
+      <td><span class="badge ${pt.ready ? 'badge-ok' : 'badge-warn'}">${pt.ready ? 'ready=1' : 'ready=0'}</span></td>
+      <td><span class="badge ${pt.quarantined ? 'badge-err' : (av ? 'badge-ok' : 'badge-neutral')}">${pt.quarantined ? '隔离锁定' : (av ? '可用' : '不可用')}</span></td>
+      <td class="text-muted">${esc(m.hw)}</td>
+      <td><div style="display:flex;align-items:center;gap:6px;"><div class="progress" style="width:70px;"><div class="progress-fill ${qPct>80?'err':''}" style="width:${qPct}%"></div></div><span class="mono">${pt.queued}/${QUEUE_DEPTH}</span></div></td>
+      <td class="num">${pt.gen}</td>
+      <td><button class="btn btn-xs" data-port-send="${p}">注入测帧</button></td>
+    </tr>`;
+  }).join('');
+
+  $('routeMatrixBody').querySelectorAll('[data-port-en]').forEach(cb => {
+    cb.onchange = () => { SimBoard.setEnabled(cb.dataset.portEn, cb.checked); refreshAllUI(); };
+  });
+  $('routeMatrixBody').querySelectorAll('[data-port-send]').forEach(btn => {
+    btn.onclick = () => {
+      const p = btn.dataset.portSend;
+      const enc = ProtocolEngine.encodeUnified(1, 0, 0x1100 + PORT_ORDER.indexOf(p), new Uint8Array([1, 2, 3, 4]));
+      const r = SimBoard.injectMessage(p, enc.frame);
+      toast(r.ok ? 'ok' : 'warn', `${p.toUpperCase()} 测帧`, r.ok ? `送达: ${r.targets.join(', ') || '无可用口'}` : r.reason);
+      refreshAllUI();
+    };
+  });
+
+  $('routeStatsBody').innerHTML = PORT_ORDER.map(p => {
+    const s = SimBoard.ports[p].stats;
+    return `<tr><td><strong class="mono">${PORT_META[p].label}</strong></td>
+      <td class="num">${s.rx_messages}</td><td class="num">${s.rx_bytes}</td><td class="num">${s.rx_dispatched}</td>
+      <td class="num">${s.rx_dropped}</td><td class="num">${s.validation_errors}</td><td class="num">${s.unsupported}</td><td class="num">${s.ingress_full}</td>
+      <td class="num">${s.tx_enqueued}</td><td class="num">${s.tx_messages}</td><td class="num">${s.tx_bytes}</td><td class="num">${s.tx_dropped}</td>
+      <td class="num">${s.tx_full}</td><td class="num">${s.tx_errors}</td><td class="num">${s.tx_purged}</td></tr>`;
+  }).join('');
+
+  $('linkStatsBody').innerHTML = PORT_ORDER.map(p => {
+    const l = SimBoard.ports[p].link;
+    return `<tr><td><strong class="mono">${PORT_META[p].label}</strong></td>
+      <td class="num">${l.rx_frames}</td><td class="num">${l.tx_frames}</td><td class="num">${l.dropped}</td>
+      <td class="num">${l.rx_timeout}</td><td class="num">${l.crc_error}</td><td class="num">${l.driver_error}</td>
+      <td class="num">${l.tx_timeout}</td><td class="num">${l.filtered}</td><td class="num">${l.restarts}</td></tr>`;
+  }).join('');
+
+  const canStateName = ['error-active', 'error-warning', 'error-passive', 'bus-off', 'stopped'];
+  $('linkDiagCards').innerHTML = `
+    <div class="card mb-0">
+      <h3 class="card-title">PHY MDIO 诊断</h3>
+      <div class="text-muted mono" style="font-size:12px;margin-top:6px;line-height:1.7;">
+        addr=${SimBoard.phy.addr} · id=0x${SimBoard.phy.id}<br>
+        link=${SimBoard.phy.link ? 'UP' : 'DOWN'} · ${SimBoard.phy.speed}M / ${SimBoard.phy.duplex}<br>
+        reset=PE4 · ref_clk=PA1 (50MHz)
+      </div>
+    </div>
+    <div class="card mb-0">
+      <h3 class="card-title">bxCAN 控制器状态 (54MHz)</h3>
+      <div class="text-muted mono" style="font-size:12px;margin-top:6px;line-height:1.7;">
+        ${['can1','can2','can3'].map((k,i) => {
+          const c = SimBoard.canDiag[k];
+          return `CAN${i+1}: ${canStateName[c.state]||c.state} (TEC=${c.tec}, REC=${c.rec})`;
+        }).join('<br>')}
+      </div>
+    </div>
+    <div class="card mb-0">
+      <h3 class="card-title">RS485 USART1 / PD8</h3>
+      <div class="text-muted mono" style="font-size:12px;margin-top:6px;line-height:1.7;">
+        19200/8N1 · board=0x${hex2(SimBoard.cfg.rs485.boardAddr)} peer=0x${hex2(SimBoard.cfg.rs485.peerAddr)}<br>
+        DE=PD8 setup=${SimBoard.cfg.rs485.deSetupUs}us · ADU≤200ms<br>
+        t1.5=782us · t3.5=1823us · 判静≥2344us
+      </div>
+    </div>`;
+
+  renderThroughputChart();
+}
+
+function renderThroughputChart() {
+  const svg = $('throughputChart');
+  const h = SimBoard.throughputHist.hostToDsp;
+  const d = SimBoard.throughputHist.dspToHost;
+  const maxV = Math.max(6, ...h, ...d);
+  const w = 880, ht = 110, pad = 12;
+  const toPts = arr => arr.map((v, i) => {
+    const x = pad + (i / (arr.length - 1)) * (w - pad * 2);
+    const y = ht - pad - (v / maxV) * (ht - pad * 2);
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(' ');
+  svg.innerHTML = `
+    <line x1="${pad}" y1="${ht - pad}" x2="${w - pad}" y2="${ht - pad}" stroke="var(--border-divider)" stroke-width="1"/>
+    <line x1="${pad}" y1="${ht / 2}" x2="${w - pad}" y2="${ht / 2}" stroke="var(--border-subtle)" stroke-dasharray="4 4"/>
+    <text x="${pad + 2}" y="${pad + 4}" font-size="10" fill="var(--text-secondary)">${maxV} msg/s</text>
+    <polyline fill="none" stroke="var(--accent)" stroke-width="2" points="${toPts(h)}"/>
+    <polyline fill="none" stroke="var(--ok)" stroke-width="2" points="${toPts(d)}"/>`;
+}
+
+$('btnRtUsbPower').onclick = () => handleUsbPowerClick(!SimBoard.usb.powered);
+$('btnRtCfgSave').onclick = () => { SimBoard.configSave(); refreshAllUI(); toast('ok', '已保存至 NVS', `comm/route=0x${hex2(SimBoard.storage.savedMask)}`); };
+$('btnRtCfgLoad').onclick = () => { SimBoard.configLoad(); refreshAllUI(); toast('info', '已重载 NVS', `应用位图 0x${hex2(SimBoard.storage.savedMask)}`); };
+$('btnRtCfgDef').onclick = () => { SimBoard.configDefaults(); refreshAllUI(); toast('warn', '已恢复 RAM 默认值', '执行 config save 可持久化'); };
+$('btnRouteResetStats').onclick = () => {
+  for (const p of PORT_ORDER) {
+    SimBoard.ports[p].stats = makeEmptyPortStats();
+    SimBoard.ports[p].link = makeEmptyLinkStats();
+  }
+  SimBoard.totalForwarded = 0;
+  refreshAllUI();
+  toast('info', '已清零仿真统计计数');
+};
+$('btnRouteExportCsv').onclick = () => {
+  const hdr = 'port,enabled,ready,rx_messages,rx_bytes,rx_dispatched,rx_dropped,validation_errors,unsupported,tx_enqueued,tx_messages,tx_bytes,tx_dropped,tx_full,tx_errors,tx_purged\n';
+  const rows = PORT_ORDER.map(p => {
+    const pt = SimBoard.ports[p], s = pt.stats;
+    return [p, pt.enabled?1:0, pt.ready?1:0, s.rx_messages, s.rx_bytes, s.rx_dispatched, s.rx_dropped, s.validation_errors, s.unsupported, s.tx_enqueued, s.tx_messages, s.tx_bytes, s.tx_dropped, s.tx_full, s.tx_errors, s.tx_purged].join(',');
+  }).join('\n');
+  downloadTextFile('bianliu_route_stats_simulated.csv', hdr + rows, 'text/csv;charset=utf-8');
+  toast('ok', '已导出 CSV', 'bianliu_route_stats_simulated.csv');
+};
+
+/* ============================================================================
+ * 8. 页面渲染：统一消息调试
+ * ============================================================================ */
+function readMsgLabInputs() {
+  const ver = parseInt($('mlVer').value, 16) || 1;
+  const flags = parseInt($('mlFlags').value, 10) || 0;
+  const msgId = parseInt($('mlMsgId').value, 16) || 0;
+  const token = parseInt($('mlToken').value, 16) || 0;
+  const mode = $('mlPayMode').value;
+  const raw = $('mlPayload').value;
+  let payRes;
+  if (mode === 'ascii') payRes = { ok: true, bytes: asciiToBytes(raw) };
+  else payRes = parseHex(raw);
+  if (!payRes.ok) { $('mlErr').textContent = payRes.error; return null; }
+  if (payRes.bytes.length > MAX_PAYLOAD) { $('mlErr').textContent = `载荷超限: ${payRes.bytes.length} > 1024 B`; return null; }
+  $('mlErr').textContent = '';
+  $('mlPayLen').textContent = payRes.bytes.length;
+  return {
+    src: $('mlSource').value,
+    ver, flags, msgId, token,
+    payload: payRes.bytes,
+    corruptLogCrc: $('mlCorruptLogCrc').checked,
+    corruptOuterCrc: $('mlCorruptOuterCrc').checked,
+    injectTimeout: $('mlInjectTimeout').checked
+  };
+}
+
+function updateMsgLabTargetHint() {
+  const src = $('mlSource').value;
+  const dsts = SimBoard.getTargets(src);
+  $('mlTargetHint').textContent = `对侧目标: ${dsts.join(', ')}`;
+}
+
+function renderMsgLabPreview() {
+  updateMsgLabTargetHint();
+  const inp = readMsgLabInputs();
+  if (!inp) return;
+
+  // 1) 统一头 / UDP / USB
+  const u = ProtocolEngine.encodeUnified(inp.ver, inp.flags, inp.msgId, inp.payload, { corruptCrc: inp.corruptLogCrc });
+  const usbPkts = Math.ceil(u.frame.length / 64);
+  $('mlUnifiedMeta').textContent = `${u.frame.length} B · USB ${usbPkts}×64B 包`;
+  $('mlByteStrip').innerHTML = `
+    <div class="byte-field f-ver"><span class="bf-name">0 版本 (1B)</span><span class="bf-val">${hex2(u.frame[0])}</span></div>
+    <div class="byte-field f-flag"><span class="bf-name">1 Flags (1B)</span><span class="bf-val">${hex2(u.frame[1])}</span></div>
+    <div class="byte-field f-id"><span class="bf-name">2–3 MsgID (2B)</span><span class="bf-val">${hex2(u.frame[2])} ${hex2(u.frame[3])}</span></div>
+    <div class="byte-field f-seq"><span class="bf-name">4–5 Seq (2B)</span><span class="bf-val">${hex2(u.frame[4])} ${hex2(u.frame[5])}</span></div>
+    <div class="byte-field f-seq"><span class="bf-name">6 Total (1B)</span><span class="bf-val">${hex2(u.frame[6])}</span></div>
+    <div class="byte-field f-len"><span class="bf-name">7–8 Len (2B)</span><span class="bf-val">${hex2(u.frame[7])} ${hex2(u.frame[8])}</span></div>
+    <div class="byte-field f-crc"><span class="bf-name">9–10 CRC (2B)</span><span class="bf-val">${hex2(u.frame[9])} ${hex2(u.frame[10])}</span></div>
+    <div class="byte-field f-pay"><span class="bf-name">11+ 载荷 (${inp.payload.length}B)</span><span class="bf-val">${inp.payload.length ? toHex(inp.payload.slice(0, 12)) + (inp.payload.length > 12 ? ' …' : '') : '(空)'}</span></div>`;
+  $('mlUnifiedHex').textContent = toHex(u.frame);
+
+  // 2) CAN 分片
+  const canDir = $('mlCanDir').value;
+  const expand = $('mlCanExpand').checked;
+  const ce = ProtocolEngine.encodeCanFrames(inp.ver, inp.flags, inp.msgId, inp.payload, inp.token, canDir, { corruptCrc: inp.corruptLogCrc });
+  $('mlCanMeta').textContent = `F=${ce.totalF} 帧 · Token=0x${hex2(ce.token)} · CRC=${hex4(ce.linkCrc)}`;
+  const lines = [];
+  for (let i = 0; i < ce.frames.length; i++) {
+    if (!expand && ce.frames.length > 10 && i >= 5 && i < ce.frames.length - 2) {
+      if (i === 5) lines.push(`... (已折叠 ${ce.frames.length - 7} 个中间载荷帧，勾选“展开全部载荷帧”查看) ...`);
+      continue;
+    }
+    const f = ce.frames[i];
+    lines.push(`${f.id.toString(16).toUpperCase().padStart(3, '0')}#${toHex(f.data, '')}   // 帧 ${f.label}`);
+  }
+  $('mlCanFrames').textContent = lines.join('\n');
+
+  // 3) RS485 ADU
+  const r4 = ProtocolEngine.encodeRs485Adus(SimBoard.cfg.rs485.boardAddr, inp.ver, inp.flags, inp.msgId, inp.payload, inp.token, {
+    corruptLogCrc: inp.corruptLogCrc,
+    corruptOuterCrc: inp.corruptOuterCrc
+  });
+  $('mlRs485Meta').textContent = `${r4.totalF} ADU · 共 ${r4.totalBytes} B`;
+  $('mlRs485Timing').textContent = `逻辑 CRC-16/CCITT-FALSE(大端)=0x${hex4(r4.logCrc)} · 19200/8N1 字节传输≈${r4.txBytesMs.toFixed(2)} ms · 含 t3.5/DE 估算总时长≈${r4.totalEstMs.toFixed(2)} ms`;
+  $('mlRs485Frames').textContent = r4.adus.map(a =>
+    `[ADU ${a.seq+1}/${a.totalF} · ${a.bytes.length}B · 载荷=${a.chunkLen}B · MODBUS CRC=0x${hex4(a.outerCrc)} (LE: ${hex2(a.outerCrc & 0xFF)} ${hex2(a.outerCrc >>> 8)})]\n${toHex(a.bytes)}`
+  ).join('\n\n');
+}
+
+function renderTraceTable() {
+  $('traceCount').textContent = `共 ${SimBoard.traces.length} 条`;
+  $('traceBody').innerHTML = SimBoard.traces.map(t => {
+    const isDrop = t.result.startsWith('DROP');
+    const isLocal = t.result.startsWith('LOCAL');
+    const cls = isDrop ? 'text-err' : (isLocal ? 'text-accent' : 'text-ok');
+    return `<tr>
+      <td class="mono text-muted">${esc(t.time)}</td>
+      <td class="mono"><strong>${esc(t.src.toUpperCase())}</strong></td>
+      <td class="${cls}" style="font-weight:500;">${esc(t.result)}</td>
+      <td class="mono">0x${hex4(t.msgId)}</td>
+      <td class="mono">0x${hex2(t.flags)}</td>
+      <td class="num">${t.payLen}B</td>
+      <td class="num">${hex4(t.crc)}</td>
+      <td class="mono text-muted" style="max-width:240px;overflow:hidden;text-overflow:ellipsis;" title="${esc(t.asciiPreview)}">${esc(t.hexPreview)}</td>
+    </tr>`;
+  }).join('');
+}
+
+// 预设填充
+$('mlPreset').onchange = () => {
+  const v = $('mlPreset').value;
+  $('mlCorruptLogCrc').checked = false;
+  $('mlCorruptOuterCrc').checked = false;
+  $('mlInjectTimeout').checked = false;
+  $('mlPayMode').value = 'hex';
+  if (v === 'empty') { $('mlMsgId').value = '0x0100'; $('mlFlags').value = '0'; $('mlPayload').value = ''; }
+  else if (v === 'golden') { $('mlMsgId').value = '0x1234'; $('mlFlags').value = '1'; $('mlToken').value = '0xA5'; $('mlPayload').value = '00 7F 80 FF'; }
+  else if (v === 'rs485_241') { $('mlSource').value = 'rs485'; $('mlMsgId').value = '0x2020'; $('mlFlags').value = '0'; $('mlPayload').value = Array.from({length:241},(_,i)=>hex2(i)).join(' '); }
+  else if (v === 'max_1024') { $('mlMsgId').value = '0x3000'; $('mlFlags').value = '0'; $('mlPayload').value = Array.from({length:1024},(_,i)=>hex2(i)).join(' '); }
+  else if (v === 'timesync') { $('mlSource').value = 'eth'; $('mlMsgId').value = '0x0001'; $('mlFlags').value = '0'; const now = BigInt(Date.now()); const b = new Uint8Array(9); for(let i=7;i>=0;i--) b[i]=Number((now>>BigInt((7-i)*8))&0xFFn); b[8]=1; $('mlPayload').value = toHex(b); }
+  else if (v === 'reserved_id') { $('mlMsgId').value = '0x0055'; $('mlFlags').value = '0'; $('mlPayload').value = 'DE AD BE EF'; }
+  else if (v === 'bad_crc') { $('mlMsgId').value = '0x1234'; $('mlFlags').value = '1'; $('mlPayload').value = '00 7F 80 FF'; $('mlCorruptLogCrc').checked = true; }
+  renderMsgLabPreview();
+};
+['mlSource','mlVer','mlFlags','mlMsgId','mlToken','mlPayload','mlPayMode','mlCanDir','mlCanExpand','mlCorruptLogCrc','mlCorruptOuterCrc','mlInjectTimeout'].forEach(id => {
+  $(id).addEventListener('input', renderMsgLabPreview);
+  $(id).addEventListener('change', renderMsgLabPreview);
+});
+$('btnMlGen0').onclick = () => { $('mlPayMode').value = 'hex'; $('mlPayload').value = ''; renderMsgLabPreview(); };
+$('btnMlGen241').onclick = () => { $('mlPayMode').value = 'hex'; $('mlPayload').value = Array.from({length:241},(_,i)=>hex2(i)).join(' '); renderMsgLabPreview(); };
+$('btnMlGen1024').onclick = () => { $('mlPayMode').value = 'hex'; $('mlPayload').value = Array.from({length:1024},(_,i)=>hex2(i)).join(' '); renderMsgLabPreview(); };
+$('btnCopyUnified').onclick = () => {
+  const txt = $('mlUnifiedHex').textContent;
+  navigator.clipboard?.writeText(txt).then(() => toast('ok', '已复制 Hex', '已写入剪贴板')).catch(() => toast('info', '请手动选择复制'));
+};
+
+function sendFromMsgLab() {
+  const inp = readMsgLabInputs();
+  if (!inp) return;
+  const enc = ProtocolEngine.encodeUnified(inp.ver, inp.flags, inp.msgId, inp.payload, { corruptCrc: inp.corruptLogCrc });
+  const r = SimBoard.injectMessage(inp.src, enc.frame, {
+    corruptOuterCrc: inp.corruptOuterCrc,
+    injectTimeout: inp.injectTimeout
+  });
+  refreshAllUI();
+  return r;
+}
+$('btnMlSend').onclick = () => {
+  const r = sendFromMsgLab();
+  if (!r) return;
+  if (r.localTimeSync) toast('ok', '对时消息已消费', '0x0001 本地更新时间偏移，未转发');
+  else if (r.ok) toast('ok', '消息已注入仿真总线', `扇出送达: ${r.targets.join(', ') || '无可用对侧口'}`);
+  else toast('warn', `消息被丢弃 (${r.code})`, r.reason);
+};
+let periodicTimer = null;
+$('btnMlPeriodic').onclick = () => {
+  if (periodicTimer) {
+    clearInterval(periodicTimer);
+    periodicTimer = null;
+    $('btnMlPeriodic').textContent = '1 Hz 周期: 关';
+  } else {
+    periodicTimer = setInterval(sendFromMsgLab, 1000);
+    $('btnMlPeriodic').textContent = '1 Hz 周期: 开';
+  }
+};
+$('btnClearTrace').onclick = () => { SimBoard.traces = []; renderTraceTable(); };
+
+// 逆向解码器
+function runDecodeBox() {
+  const p = parseHex($('mlDecodeInput').value);
+  const el = $('mlDecodeResult');
+  if (!p.ok) { el.innerHTML = `<div class="info-banner err mb-0"><span>${esc(p.error)}</span></div>`; return; }
+  const b = p.bytes;
+  // 若首字节非 0x01 且第 2 字节为 0x64，按 RS485 ADU 解码
+  const isAdu = b.length >= 16 && b[1] === 0x64 && b[0] !== 0x01;
+  const r = isAdu ? ProtocolEngine.decodeRs485Adu(b) : ProtocolEngine.decodeUnified(b);
+  if (!r.ok) {
+    el.innerHTML = `<div class="info-banner err mb-0"><span><strong>解码失败 ${esc(r.code)}：</strong>${esc(r.reason)}</span></div>`;
+    return;
+  }
+  if (r.type === 'rs485_adu') {
+    el.innerHTML = `<div class="info-banner ok mb-0"><span><strong>RS485 ADU 校验通过</strong> · Addr=0x${hex2(r.addr)} Func=0x64 Token=0x${hex2(r.token)} MsgID=0x${hex4(r.msgId)} Seq=${r.seq}/${r.total} 载荷=${r.chunkLen}/${r.totalLen}B · 逻辑CRC=0x${hex4(r.logCrc)} · 外层MODBUS=0x${hex4(r.outerCrc)}</span></div>`;
+  } else {
+    el.innerHTML = `<div class="info-banner ok mb-0"><span><strong>统一消息校验通过</strong> · Ver=0x${hex2(r.ver)} Flags=0x${hex2(r.flags)} MsgID=0x${hex4(r.msgId)} Seq=${r.seq}/${r.total} Len=${r.len}B CRC=0x${hex4(r.crc)}${r.isTimeSync?' (对时消息)':(r.reserved?' (保留ID)':'')}</span></div>`;
+  }
+}
+$('btnMlDecode').onclick = runDecodeBox;
+$('btnMlFillRs485Golden').onclick = () => { $('mlDecodeInput').value = '02 64 A5 01 01 12 34 00 00 01 00 04 5B 0C 00 7F 80 FF 0D 16'; runDecodeBox(); };
+$('btnMlFillEmptyGolden').onclick = () => { $('mlDecodeInput').value = '01 00 01 00 00 00 01 00 00 7C 00'; runDecodeBox(); };
+
+/* ============================================================================
+ * 9. 页面渲染：存储与文件
+ * ============================================================================ */
+function renderStorage() {
+  const st = SimBoard.storage;
+  const volUsed = k => st.vols[k].files.reduce((a, f) => a + f.size, 0);
+  $('storageVolCards').innerHTML = `
+    <div class="card mb-0">
+      <div class="card-header"><h3 class="card-title">W25Q256 & NVS</h3><span class="badge ${st.flashReady?'badge-ok':'badge-err'}">${st.flashReady?'就绪':'异常'}</span></div>
+      <div class="text-muted mono" style="font-size:11.5px;line-height:1.7;">
+        SPI3 · 32 MiB · 4B 地址<br>
+        settings_ready=${st.settingsReady?1:0}<br>
+        comm/route=0x${hex2(st.savedMask)} (NVS)<br>
+        log_started=${st.logStarted?1:0}
+      </div>
+    </div>
+    ${['log','replay'].map(k => {
+      const v = st.vols[k];
+      const used = volUsed(k);
+      const pct = Math.min(100, (used / v.capacity) * 100);
+      const locked = k === 'log' && st.logStarted;
+      return `<div class="card mb-0">
+        <div class="card-header"><h3 class="card-title mono">${v.mount}</h3><span class="badge ${v.mounted?'badge-ok':'badge-err'}">${v.mounted?'已挂载':'未挂载'}</span></div>
+        <div style="font-size:11.5px;display:flex;justify-content:space-between;margin-bottom:4px;"><span>已用 ${fmtBytes(used)} / ${fmtBytes(v.capacity)}</span><span class="mono">${v.files.length} 个文件</span></div>
+        <div class="progress"><div class="progress-fill" style="width:${Math.max(pct, 1)}%;"></div></div>
+        <div class="flex-row mt-8">
+          <button class="btn btn-xs" data-st-test="${k}">test</button>
+          ${k === 'log' ? `<button class="btn btn-xs ${st.logStarted?'btn-success':''}" id="btnStartFsLog" ${st.logStarted?'disabled':''}>${st.logStarted?'日志后端已锁':'storage log on'}</button>` : ''}
+          <button class="btn btn-xs btn-danger" data-st-fmt="${k}" ${locked?'title="日志后端运行中，需复位后格式化"':''}>format</button>
+        </div>
+      </div>`;
+    }).join('')}`;
+
+  if ($('btnStartFsLog')) $('btnStartFsLog').onclick = () => {
+    SimBoard.storage.logStarted = true;
+    SimBoard.addEvent('INF', 'LOG_FS', 'storage', '原生 LOG_BACKEND_FS 已启用，/lfs/log 格式化锁定至复位');
+    toast('ok', '文件日志已启动', '后续事件将追加至 log.0000；格式化需复位后执行');
+    refreshAllUI();
+  };
+  $('storageVolCards').querySelectorAll('[data-st-test]').forEach(b => {
+    b.onclick = () => {
+      const r = SimBoard.storageTest(b.dataset.stTest);
+      toast(r.ok ? 'ok' : 'err', `storage test ${b.dataset.stTest}`, r.ok ? '64B 写/同步/回读校验通过' : r.msg);
+    };
+  });
+  $('storageVolCards').querySelectorAll('[data-st-fmt]').forEach(b => {
+    b.onclick = () => {
+      const k = b.dataset.stFmt;
+      if (k === 'log' && SimBoard.storage.logStarted) {
+        toast('err', '拒绝格式化 (-EBUSY)', '日志后端已在本次启动激活，请先执行 MCU 软复位');
+        return;
+      }
+      confirmEraseDialog(k);
+    };
+  });
+
+  $('otaLockBanner').style.display = SimBoard.ota.uploading ? 'flex' : 'none';
+
+  const renderFiles = (k, tbodyId, readOnly) => {
+    const files = st.vols[k].files;
+    $(tbodyId).innerHTML = files.length ? files.map((f, idx) => `<tr>
+      <td class="mono"><strong>${esc(f.name)}</strong></td>
+      <td class="num">${fmtBytes(f.size)}</td>
+      <td><span class="badge ${f.closed?'badge-ok':'badge-warn'}">${f.closed?'已关闭':'写入中'}</span></td>
+      <td class="mono text-muted">${esc(f.mtime)}</td>
+      <td class="mono text-muted">${pseudoHash(f.name + f.size)}</td>
+      <td><div class="flex-row" style="gap:4px;">
+        <button class="btn btn-xs" data-fs-view="${k}:${idx}">预览</button>
+        <button class="btn btn-xs" data-fs-dl="${k}:${idx}">下载</button>
+        <button class="btn btn-xs" data-fs-hash="${k}:${idx}">Hash</button>
+        ${!readOnly ? `<button class="btn btn-xs btn-danger" data-fs-del="${idx}">删除</button>` : ''}
+      </div></td>
+    </tr>`).join('') : `<tr><td colspan="6" class="text-muted" style="text-align:center;padding:18px;">卷为空</td></tr>`;
+
+    $(tbodyId).querySelectorAll('[data-fs-view]').forEach(b => b.onclick = () => {
+      const [vk, i] = b.dataset.fsView.split(':');
+      const f = st.vols[vk].files[+i];
+      openModal({ title: `预览 ${st.vols[vk].mount}/${f.name}`, wide: true, bodyHtml: `<div class="hex-box" style="max-height:360px;">${esc(f.content || '(空文件)')}</div>`, buttons: [{ text: '关闭', cls: 'btn-primary' }] });
+    });
+    $(tbodyId).querySelectorAll('[data-fs-dl]').forEach(b => b.onclick = () => {
+      const [vk, i] = b.dataset.fsDl.split(':');
+      const f = st.vols[vk].files[+i];
+      downloadTextFile(f.name, f.content || '');
+      toast('ok', '已触发下载', f.name);
+    });
+    $(tbodyId).querySelectorAll('[data-fs-hash]').forEach(b => b.onclick = () => {
+      const [vk, i] = b.dataset.fsHash.split(':');
+      const f = st.vols[vk].files[+i];
+      toast('info', `MCUmgr FS Hash (${f.name})`, `模拟 SHA-256 截断: ${pseudoHash(f.name + f.size)}`);
+    });
+    $(tbodyId).querySelectorAll('[data-fs-del]').forEach(b => b.onclick = () => {
+      const f = st.vols.replay.files[+b.dataset.fsDel];
+      st.vols.replay.files.splice(+b.dataset.fsDel, 1);
+      SimBoard.addEvent('WRN', 'FS_DEL', 'storage', `已删除 /lfs/replay/${f.name}`);
+      refreshAllUI();
+    });
+  };
+  renderFiles('log', 'fsLogBody', true);
+  renderFiles('replay', 'fsReplayBody', false);
+}
+
+function tryAddReplayFile(name, size, content) {
+  if (SimBoard.ota.uploading) {
+    toast('err', 'FR-206 上传已拒绝', 'OTA 升级期间禁止向 /lfs/replay 上传文件');
+    return;
+  }
+  if (!/^[A-Za-z0-9._-]+$/.test(name) || name.includes('..')) {
+    toast('err', 'DR-002 非法文件名', '仅允许 ASCII 字母、数字、-、_、.，不得包含 .. 或路径分隔符');
+    return;
+  }
+  if (size > 64 * 1024) {
+    toast('err', '文件超过上限', `单文件上限 64 KiB，当前 ${fmtBytes(size)}`);
+    return;
+  }
+  const vol = SimBoard.storage.vols.replay;
+  if (vol.files.some(f => f.name === name)) {
+    toast('err', '拒绝覆盖已有文件', `已存在 ${name}`);
+    return;
+  }
+  vol.files.unshift({ name, size, closed: true, mtime: nowClock(), content });
+  SimBoard.addEvent('INF', 'FS_UPLOAD', 'storage', `MCUmgr FS 上传 /lfs/replay/${name} (${fmtBytes(size)})`);
+  refreshAllUI();
+  toast('ok', '模拟上传完成', `/lfs/replay/${name}`);
+}
+$('btnStRetry').onclick = () => { SimBoard.storage.flashReady = true; SimBoard.storage.vols.log.mounted = true; SimBoard.storage.vols.replay.mounted = true; toast('ok', '存储重试成功'); refreshAllUI(); };
+$('btnReplayMockUpload').onclick = () => {
+  const n = `replay_${Date.now().toString().slice(-4)}.bin`;
+  tryAddReplayFile(n, 8192, `SIMULATED REPLAY UPLOAD ${n} (8 KiB)`);
+};
+$('replayFileInput').onchange = e => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  tryAddReplayFile(file.name, file.size, `本地文件预览占位: ${file.name} (${file.size} B)`);
+};
+
+/* ============================================================================
+ * 10. 页面渲染：参数配置 (DR-005)
+ * ============================================================================ */
+function renderConfig() {
+  const c = SimBoard.cfg;
+  $('cfgDirtyBadge').style.display = SimBoard.cfgDirty ? 'inline-flex' : 'none';
+  $('navCfgBadge').textContent = SimBoard.cfgDirty ? '未存' : 'DR5';
+  $('navCfgBadge').className = 'nav-badge' + (SimBoard.cfgDirty ? ' err' : '');
+
+  const portErr = (c.net.udpPort === c.net.smpPort || c.net.udpPort === c.net.telnetPort || c.net.smpPort === c.net.telnetPort)
+    ? '业务 UDP、SMP UDP 和 Telnet 端口不得冲突 (FR-106)' : '';
+  const addrErr = (c.rs485.boardAddr < 1 || c.rs485.boardAddr > 247 || c.rs485.peerAddr < 1 || c.rs485.peerAddr > 247)
+    ? '地址必须在 1–247 范围内，不接受广播地址 0' : '';
+
+  $('cfgCardsContainer').innerHTML = `
+    <div class="card mb-0">
+      <div class="card-header"><h3 class="card-title">路由与六口开关 (comm/route)</h3><span class="badge badge-m5">M5 NVS 已持久化</span></div>
+      <div class="form-grid">
+        <div class="form-field full">
+          <label class="form-label"><span>六口管理开关位图 (当前 <strong class="mono">0x${hex2(SimBoard.currentRamMask())}</strong>)</span></label>
+          <div class="flex-row" style="gap:10px;padding:4px 0;">
+            ${PORT_ORDER.map(p => `<label class="flex-row" style="gap:4px;cursor:pointer;font-size:12px;"><input type="checkbox" data-cfg-port="${p}" ${SimBoard.ports[p].enabled?'checked':''}> ${PORT_META[p].label}</label>`).join('')}
+          </div>
+        </div>
+        <div class="form-field"><label class="form-label">每口队列深度 (规划)</label><input class="input mono" type="number" data-cfg="route.queueDepth" value="${c.route.queueDepth}" min="4" max="64"></div>
+        <div class="form-field"><label class="form-label">CAN 重组超时 ms</label><input class="input mono" type="number" data-cfg="route.canTimeoutMs" value="${c.route.canTimeoutMs}"></div>
+        <div class="form-field"><label class="form-label">UDP/USB 超时 ms</label><input class="input mono" type="number" data-cfg="route.udpTimeoutMs" value="${c.route.udpTimeoutMs}"></div>
+        <div class="form-field"><label class="form-label">RS485 重组超时 ms</label><input class="input mono" type="number" data-cfg="route.rs485TimeoutMs" value="${c.route.rs485TimeoutMs}"></div>
+      </div>
+    </div>
+
+    <div class="card mb-0">
+      <div class="card-header"><h3 class="card-title">网络参数 (IPv4)</h3><span class="badge badge-plan">SRS 规划 · 编译期常量</span></div>
+      <div class="form-grid">
+        <div class="form-field"><label class="form-label">本机 IPv4</label><input class="input mono" data-cfg="net.ip" value="${esc(c.net.ip)}"></div>
+        <div class="form-field"><label class="form-label">固定对端 IP</label><input class="input mono" data-cfg="net.peerIp" value="${esc(c.net.peerIp)}"></div>
+        <div class="form-field"><label class="form-label">业务 UDP 端口</label><input class="input mono" type="number" data-cfg="net.udpPort" value="${c.net.udpPort}"></div>
+        <div class="form-field"><label class="form-label">SMP UDP 端口</label><input class="input mono" type="number" data-cfg="net.smpPort" value="${c.net.smpPort}"></div>
+        <div class="form-field"><label class="form-label">Telnet 端口</label><input class="input mono" type="number" data-cfg="net.telnetPort" value="${c.net.telnetPort}"></div>
+        <div class="form-field"><label class="form-label">默认网关</label><input class="input mono" data-cfg="net.gw" value="${esc(c.net.gw)}"></div>
+        ${portErr ? `<div class="form-field full"><span class="field-err">${esc(portErr)}</span></div>` : ''}
+      </div>
+    </div>
+
+    <div class="card mb-0">
+      <div class="card-header"><h3 class="card-title">CAN 总线 (CAN1/2/3)</h3><span class="badge badge-plan">SRS 规划 · 编译期常量</span></div>
+      <div class="form-grid">
+        <div class="form-field"><label class="form-label">统一波特率 (bit/s)</label><select class="select mono" data-cfg="can.bitrate"><option value="250000" ${c.can.bitrate==250000?'selected':''}>250000</option><option value="500000" ${c.can.bitrate==500000?'selected':''}>500000</option><option value="1000000" ${c.can.bitrate==1000000?'selected':''}>1000000</option></select></div>
+        <div class="form-field"><label class="form-label">Bus-Off 自动恢复</label><select class="select" data-cfg="can.autoRecover"><option value="true" ${c.can.autoRecover?'selected':''}>启用原生 ABOM</option><option value="false" ${!c.can.autoRecover?'selected':''}>禁用</option></select></div>
+        <div class="form-field full"><span class="text-muted" style="font-size:11.5px;">标准 11 位 ID，DLC=8，外部→板 0x400–0x481，板→外部 0x500–0x581。</span></div>
+      </div>
+    </div>
+
+    <div class="card mb-0">
+      <div class="card-header"><h3 class="card-title">RS485 (USART1 / PD8)</h3><span class="badge badge-plan">SRS 规划 · 编译期常量</span></div>
+      <div class="form-grid">
+        <div class="form-field"><label class="form-label">波特率 (8N1)</label><select class="select mono" data-cfg="rs485.baud"><option value="19200" ${c.rs485.baud==19200?'selected':''}>19200 (当前固定)</option><option value="38400" ${c.rs485.baud==38400?'selected':''}>38400 (规划)</option><option value="115200" ${c.rs485.baud==115200?'selected':''}>115200 (规划)</option></select></div>
+        <div class="form-field"><label class="form-label">DE 建立时间 (us)</label><input class="input mono" type="number" data-cfg="rs485.deSetupUs" value="${c.rs485.deSetupUs}"></div>
+        <div class="form-field"><label class="form-label">本板地址 (1–247)</label><input class="input mono" type="number" data-cfg="rs485.boardAddr" value="${c.rs485.boardAddr}"></div>
+        <div class="form-field"><label class="form-label">对端目标地址 (1–247)</label><input class="input mono" type="number" data-cfg="rs485.peerAddr" value="${c.rs485.peerAddr}"></div>
+        ${addrErr ? `<div class="form-field full"><span class="field-err">${esc(addrErr)}</span></div>` : ''}
+      </div>
+    </div>
+
+    <div class="card mb-0">
+      <div class="card-header"><h3 class="card-title">USB / 日志 / 回放</h3><span class="badge badge-plan">SRS 规划</span></div>
+      <div class="form-grid">
+        <div class="form-field"><label class="form-label">日志级别</label><select class="select" data-cfg="log.level"><option ${c.log.level==='DBG'?'selected':''}>DBG</option><option ${c.log.level==='INF'?'selected':''}>INF</option><option ${c.log.level==='WRN'?'selected':''}>WRN</option><option ${c.log.level==='ERR'?'selected':''}>ERR</option></select></div>
+        <div class="form-field"><label class="form-label">单文件轮转上限 (KiB)</label><input class="input mono" type="number" data-cfg="log.maxFileKiB" value="${c.log.maxFileKiB}"></div>
+        <div class="form-field"><label class="form-label">回放单文件上限 (KiB)</label><input class="input mono" type="number" data-cfg="replay.maxFileKiB" value="${c.replay.maxFileKiB}"></div>
+        <div class="form-field"><label class="form-label">USB 过流策略</label><input class="input" value="PC6 低有效，锁定至复位" disabled></div>
+      </div>
+    </div>
+
+    <div class="card mb-0">
+      <div class="card-header"><h3 class="card-title">维护安全策略</h3><span class="badge badge-plan">SRS 规划</span></div>
+      <div class="form-grid">
+        <div class="form-field"><label class="form-label">Telnet 会话超时 (s)</label><input class="input mono" type="number" data-cfg="maint.sessionTimeoutS" value="${c.maint.sessionTimeoutS}"></div>
+        <div class="form-field"><label class="form-label">FS 白名单目录</label><input class="input mono" value="/lfs/log, /lfs/replay" disabled></div>
+        <div class="form-field full"><span class="text-muted" style="font-size:11.5px;">NFR-021：SMP UDP 与 Telnet 仅限隔离维护网络，不记录签名私钥或口令。</span></div>
+      </div>
+    </div>`;
+
+  $('cfgCardsContainer').querySelectorAll('[data-cfg-port]').forEach(cb => {
+    cb.onchange = () => { SimBoard.setEnabled(cb.dataset.cfgPort, cb.checked); refreshAllUI(); };
+  });
+  $('cfgCardsContainer').querySelectorAll('[data-cfg]').forEach(el => {
+    el.onchange = () => {
+      const [g, k] = el.dataset.cfg.split('.');
+      let val = el.value;
+      if (el.type === 'number' || g === 'can' && k === 'bitrate' || g === 'rs485' && k === 'baud') val = Number(val);
+      if (val === 'true') val = true;
+      if (val === 'false') val = false;
+      SimBoard.cfg[g][k] = val;
+      SimBoard.cfgDirty = JSON.stringify(SimBoard.cfg) !== SimBoard.cfgSavedSnapshot;
+      renderConfig();
+    };
+  });
+}
+
+$('btnCfgApplyRam').onclick = () => { toast('info', '已应用到 RAM', '仅六口开关即时生效，其余规划参数仅在界面预览'); };
+$('btnCfgSave').onclick = () => {
+  if (SimBoard.ota.uploading) { toast('err', '禁止重配', 'OTA 升级期间禁止保存配置'); return; }
+  SimBoard.configSave(); refreshAllUI(); toast('ok', '配置已保存至 NVS', `comm/route=0x${hex2(SimBoard.storage.savedMask)}`);
+};
+$('btnCfgLoad').onclick = () => { SimBoard.configLoad(); refreshAllUI(); toast('info', '已从 NVS 重载配置'); };
+$('btnCfgDefaults').onclick = () => { SimBoard.configDefaults(); refreshAllUI(); toast('warn', '已恢复 RAM 默认值'); };
+$('btnCfgExport').onclick = () => { downloadTextFile('bianliu_config_simulated.json', JSON.stringify(SimBoard.cfg, null, 2), 'application/json'); toast('ok', '已导出 JSON 配置'); };
+
+/* ============================================================================
+ * 11. 页面渲染：固件升级 (MCUboot OTA)
+ * ============================================================================ */
+function otaLog(msg) {
+  SimBoard.ota.logs.push(msg);
+  if (SimBoard.ota.logs.length > 30) SimBoard.ota.logs.shift();
+}
+function renderOta() {
+  const o = SimBoard.ota;
+  $('otaSlotCards').innerHTML = ['slot0', 'slot1'].map(sk => {
+    const s = o.slots[sk];
+    const isActive = o.activeSlot === sk;
+    const pct = Math.min(100, (s.size / SLOT_LIMIT) * 100);
+    return `<div class="card mb-0" style="border:${isActive ? '1.5px solid var(--accent)' : 'none'}">
+      <div class="card-header">
+        <h3 class="card-title mono">${sk.toUpperCase()} (${s.addr})</h3>
+        <div class="flex-row" style="gap:4px;">
+          ${isActive ? '<span class="badge badge-accent">运行中 ACTIVE</span>' : '<span class="badge badge-neutral">备用</span>'}
+          ${s.confirmed ? '<span class="badge badge-ok">confirmed</span>' : (s.pending ? '<span class="badge badge-warn">pending/test</span>' : '')}
+          ${!s.sigOk ? '<span class="badge badge-err">签名无效</span>' : ''}
+        </div>
+      </div>
+      <div class="flex-row space-between" style="font-size:12px;margin-bottom:5px;">
+        <span>版本：<strong class="mono">${esc(s.version)}</strong></span>
+        <span class="mono">${fmtBytes(s.size)} / 384 KiB</span>
+      </div>
+      <div class="progress"><div class="progress-fill ${pct>100?'err':(isActive?'ok':'')}" style="width:${pct}%"></div></div>
+    </div>`;
+  }).join('');
+
+  const stepNames = ['1. 选包预检', '2. SMP 上传', '3. 标记待测', '4. 复位验签', '5. 确认/回滚'];
+  const stateIdx = { idle: 0, uploading: 1, uploaded: 2, testing: 3, rebooted: 4, confirmed: 5, failed: 4 }[o.state] ?? 0;
+  $('otaSteps').innerHTML = stepNames.map((t, i) =>
+    `<span class="step-pill ${i < stateIdx ? 'done' : (i === stateIdx ? (o.state==='failed'?'err':'active') : '')}">${t}</span>`
+  ).join('');
+
+  $('otaStateBadge').textContent = { idle:'空闲', uploading:'上传中 (D6 双闪)', uploaded:'待标记测试', testing:'已标记 pending', rebooted:'新镜像试运行中', confirmed:'已确认生效', failed:'已回滚/拒绝' }[o.state] || o.state;
+  $('otaProgBar').style.width = `${o.progress}%`;
+  $('otaProgPct').textContent = `${o.progress}%`;
+  $('btnOtaUpload').disabled = o.uploading;
+  $('btnOtaTest').disabled = o.state !== 'uploaded';
+  $('btnOtaReboot').disabled = o.state !== 'testing';
+  $('btnOtaConfirm').disabled = o.state !== 'rebooted';
+  $('btnOtaFailRollback').disabled = o.state !== 'rebooted';
+  $('otaLogBox').textContent = o.logs.join('\n');
+  $('otaLogBox').scrollTop = $('otaLogBox').scrollHeight;
+}
+
+$('otaPkgSelect').onchange = () => {
+  const v = $('otaPkgSelect').value;
+  $('otaPkgMeta').textContent = v === 'valid'
+    ? '已选：有效签名新版镜像 (268.4 KiB ≤ 384 KiB)'
+    : (v === 'bad_sig' ? '已选：签名篡改包 (将在 MCUboot 引导校验被拒绝)' : '已选：超长镜像 (412.0 KiB > 384 KiB)');
+};
+$('otaFileInput').onchange = e => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (!f) return;
+  $('otaPkgMeta').textContent = `本地文件: ${f.name} (${fmtBytes(f.size)}) ${f.size > SLOT_LIMIT ? '— 超出槽上限!' : '— 仅做仿真流程演示'}`;
+};
+
+$('btnOtaUpload').onclick = () => {
+  const pkg = $('otaPkgSelect').value;
+  if (pkg === 'oversize') {
+    otaLog('[SMP] 预检失败：镜像 412.0 KiB 超过 384 KiB slot 上限，拒绝上传 (NFR-015)');
+    toast('err', '预检拒绝', '镜像超过 384 KiB 槽上限');
+    renderOta(); return;
+  }
+  const o = SimBoard.ota;
+  const targetSlot = o.activeSlot === 'slot0' ? 'slot1' : 'slot0';
+  o.uploading = true;
+  o.state = 'uploading';
+  o.progress = 0;
+  o.candidate = { version: pkg === 'valid' ? '0.7.0-m6' : '0.7.0-tampered', size: 274841, sigOk: pkg === 'valid', slot: targetSlot };
+  $('otaProgLabel').textContent = `正在经 SMP UDP 1337 写入 ${targetSlot}...`;
+  otaLog(`[SMP] 开始上传 ${o.candidate.version} 到备用槽 ${targetSlot}；已锁定 /lfs/replay 上传`);
+  refreshAllUI();
+
+  const timer = setInterval(() => {
+    o.progress = Math.min(100, o.progress + 20);
+    if (o.progress >= 100) {
+      clearInterval(timer);
+      o.uploading = false;
+      o.state = 'uploaded';
+      o.slots[targetSlot] = { addr: targetSlot === 'slot0' ? '0x08020000' : '0x080A0000', version: o.candidate.version, size: o.candidate.size, confirmed: false, pending: false, valid: true, sigOk: o.candidate.sigOk };
+      $('otaProgLabel').textContent = `上传完成：${targetSlot} 校验写入结束`;
+      otaLog(`[SMP] 上传完成 (${targetSlot})，请执行 img test 标记测试启动`);
+      SimBoard.addEvent('INF', 'OTA_UP', 'ota', `镜像已写入 ${targetSlot} (${o.candidate.version})`);
+      toast('ok', 'OTA 上传完成', '请继续点击“标记待测 (img test)”');
+    }
+    refreshAllUI();
+  }, 260);
+};
+$('btnOtaTest').onclick = () => {
+  const o = SimBoard.ota;
+  o.slots[o.candidate.slot].pending = true;
+  o.state = 'testing';
+  otaLog(`[SMP] img test 已标记 ${o.candidate.slot} 为 pending，等待 OS reset`);
+  refreshAllUI();
+};
+$('btnOtaReboot').onclick = () => {
+  const o = SimBoard.ota;
+  if (!o.candidate.sigOk) {
+    o.state = 'failed';
+    o.slots[o.candidate.slot].pending = false;
+    otaLog(`[MCUboot] 严重错误：${o.candidate.slot} 签名校验失败！拒绝启动，保持原有效槽 ${o.activeSlot}`);
+    SimBoard.addEvent('ERR', 'OTA_SIG', 'ota', 'MCUboot 拒绝启动篡改签名镜像，已保持原槽运行');
+    toast('err', 'MCUboot 拒绝启动', '候选镜像签名无效，已保持旧镜像');
+  } else {
+    o.state = 'rebooted';
+    SimBoard.softReset();
+    toast('info', '正在复位并切换新槽', '试运行后请点击确认生效或模拟回滚');
+  }
+  refreshAllUI();
+};
+$('btnOtaConfirm').onclick = () => {
+  const o = SimBoard.ota;
+  o.slots[o.activeSlot].confirmed = true;
+  o.slots[o.activeSlot].pending = false;
+  o.state = 'confirmed';
+  otaLog(`[SMP] img confirm 成功！${o.activeSlot} (${o.slots[o.activeSlot].version}) 已永久确认`);
+  SimBoard.addEvent('INF', 'OTA_OK', 'ota', `新镜像 ${o.slots[o.activeSlot].version} 已确认生效`);
+  toast('ok', '升级确认成功', `当前版本已切换为 ${o.slots[o.activeSlot].version}`);
+  refreshAllUI();
+};
+$('btnOtaFailRollback').onclick = () => {
+  const o = SimBoard.ota;
+  const bad = o.activeSlot;
+  const prev = bad === 'slot0' ? 'slot1' : 'slot0';
+  o.slots[bad].pending = false;
+  o.activeSlot = prev;
+  o.slots[prev].confirmed = true;
+  o.state = 'failed';
+  otaLog(`[MCUboot] 检测到新槽 ${bad} 未确认重启，已自动回滚至 ${prev} (${o.slots[prev].version})`);
+  SimBoard.addEvent('WRN', 'OTA_ROLLBACK', 'ota', `已回滚至上一有效槽 ${prev}`);
+  toast('warn', '已模拟自动回滚', `恢复运行 ${prev} (${o.slots[prev].version})`);
+  refreshAllUI();
+};
+
+/* ============================================================================
+ * 12. 页面渲染：维护终端 (Shell)
+ * ============================================================================ */
+const termHistory = [];
+let termHistIdx = -1;
+let termTranscript = '';
+
+function appendTerm(text, cls = '') {
+  const out = $('termOut');
+  const div = document.createElement('div');
+  div.className = 'term-line ' + cls;
+  div.textContent = text;
+  out.appendChild(div);
+  out.scrollTop = out.scrollHeight;
+  termTranscript += text + '\n';
+}
+
+function onSimLog(evt) {
+  if (!$('termLiveLog') || !$('termLiveLog').checked) return;
+  appendTerm(`[${evt.time}] <${evt.level.toLowerCase()}> ${evt.code}: [${evt.iface}] ${evt.msg}`, 'log');
+}
+
+function runTermCmd(cmd) {
+  const ch = $('termChannel').value;
+  const prompt = ch === 'rtt' ? 'uart:~$' : 'telnet:~$';
+  appendTerm(`${prompt} ${cmd}`, 'cmd');
+  if (cmd.trim()) { termHistory.push(cmd.trim()); termHistIdx = termHistory.length; }
+  const res = ShellEngine.exec(cmd);
+  for (const r of res) {
+    if (r.clear) { $('termOut').innerHTML = ''; termTranscript = ''; return; }
+    appendTerm(r.text, r.cls);
+  }
+  refreshAllUI();
+}
+
+$('termChannel').onchange = () => {
+  const rtt = $('termChannel').value === 'rtt';
+  $('termPrompt').textContent = rtt ? 'uart:~$' : 'telnet:~$';
+  $('termHeaderText').textContent = rtt
+    ? 'SWD/RTT Channel 0 · bianliu_comm 0.6.0-m5 (SIMULATED)'
+    : 'Telnet 192.0.2.1:23 (隔离维护网络 · SRS 规划 · SIMULATED)';
+};
+$('termInput').addEventListener('keydown', e => {
+  if (e.key === 'Enter') {
+    const v = e.target.value; e.target.value = ''; runTermCmd(v);
+  } else if (e.key === 'ArrowUp') {
+    if (termHistIdx > 0) { termHistIdx--; e.target.value = termHistory[termHistIdx]; }
+    e.preventDefault();
+  } else if (e.key === 'ArrowDown') {
+    if (termHistIdx < termHistory.length - 1) { termHistIdx++; e.target.value = termHistory[termHistIdx]; }
+    else { termHistIdx = termHistory.length; e.target.value = ''; }
+    e.preventDefault();
+  } else if (e.key === 'Tab') {
+    e.preventDefault();
+    const prefix = e.target.value.trim();
+    const hit = SHELL_COMMANDS.find(c => c.startsWith(prefix) && c !== prefix);
+    if (hit) e.target.value = hit;
+  }
+});
+$('btnTermClear').onclick = () => { $('termOut').innerHTML = ''; termTranscript = ''; };
+$('btnTermExport').onclick = () => { downloadTextFile('bianliu_shell_log_simulated.txt', termTranscript); toast('ok', '已导出终端日志'); };
+
+const QUICK_CMDS = [
+  { group: '基础状态', cmds: ['help', 'version', 'status', 'selftest'] },
+  { group: '六口路由', cmds: ['route status', 'route stats', 'route enable rs485 off', 'route enable rs485 on'] },
+  { group: '物理链路', cmds: ['links', 'links phy', 'links can', 'links rs485'] },
+  { group: 'USB 供电', cmds: ['usb status', 'usb power on'] },
+  { group: '存储与配置', cmds: ['storage status', 'storage test log', 'storage log on', 'config show', 'config save', 'config load', 'config defaults'] },
+  { group: '资源与系统', cmds: ['kernel thread stacks', 'reset', 'clear'] }
+];
+$('termQuickCmds').innerHTML = QUICK_CMDS.map(g =>
+  `<div class="cmd-group-title">${g.group}</div><div class="cmd-chips">${g.cmds.map(c => `<button class="cmd-chip" data-qcmd="${esc(c)}">${esc(c)}</button>`).join('')}</div>`
+).join('');
+$('termQuickCmds').querySelectorAll('[data-qcmd]').forEach(b => {
+  b.onclick = () => runTermCmd(b.dataset.qcmd);
+});
+
+/* ============================================================================
+ * 13. 页面渲染：自检、线程栈、资源与引脚表
+ * ============================================================================ */
+const THREAD_STACKS = [
+  { name: 'comm_router', size: 4096, used: 1956, wdt: '正常' },
+  { name: 'can_rx', size: 4096, used: 2108, wdt: '正常' },
+  { name: 'can1_tx', size: 4096, used: 1684, wdt: '正常' },
+  { name: 'can2_tx', size: 4096, used: 1684, wdt: '正常' },
+  { name: 'can3_tx', size: 4096, used: 1740, wdt: '正常' },
+  { name: 'rs485_worker', size: 4096, used: 2252, wdt: '正常' },
+  { name: 'usb_worker', size: 4096, used: 1888, wdt: '正常' },
+  { name: 'storage_cmd', size: 4096, used: 2416, wdt: '正常' }
+];
+
+const PINOUT_DATA = [
+  { pin: 12, port: 'PH0-OSC_IN', grp: '系统', net: 'OSC_IN', use: '8 MHz HSE 有源晶振输入', node: '&clk_hse', note: '漏配 hse-bypass 会卡在启动' },
+  { pin: 94, port: 'BOOT0', grp: '系统', net: 'R48 → GND', use: '启动模式选择', node: '—', note: '下拉到 GND 且未引出' },
+  { pin: 3,  port: 'PE4', grp: 'ETH', net: 'NRST_8720_MCU', use: 'PHY 硬件复位（低有效）', node: 'gpio(GPIOE)', note: '访问 MDIO 前需释放延时' },
+  { pin: 16, port: 'PC1', grp: 'ETH', net: 'ETH-MDC', use: 'RMII MDC', node: '&mac / &mdio', note: '' },
+  { pin: 23, port: 'PA1', grp: 'ETH', net: 'RMII-REF-CLK', use: '50 MHz REF_CLK 输入', node: '&mac', note: '由 PHY 提供，MCU 不输出 MCO' },
+  { pin: 24, port: 'PA2', grp: 'ETH', net: 'ETH-MDIO', use: 'RMII MDIO 双向', node: '&mdio', note: '' },
+  { pin: 31, port: 'PA7', grp: 'ETH', net: 'RMII-CRS-DV', use: 'RMII 载波侦听', node: '&mac', note: '' },
+  { pin: 32, port: 'PC4', grp: 'ETH', net: 'RMII-RXD0', use: 'RMII RXD0', node: '&mac', note: '单端线，非差分' },
+  { pin: 33, port: 'PC5', grp: 'ETH', net: 'RMII-RXD1', use: 'RMII RXD1', node: '&mac', note: '单端线，非差分' },
+  { pin: 47, port: 'PB11', grp: 'ETH', net: 'RMII-TXEN', use: 'RMII TX_EN', node: '&mac', note: '' },
+  { pin: 51, port: 'PB12', grp: 'ETH', net: 'RMII-TXD0', use: 'RMII TXD0', node: '&mac', note: '单端线，非差分' },
+  { pin: 52, port: 'PB13', grp: 'ETH', net: 'RMII-TXD1', use: 'RMII TXD1', node: '&mac', note: '单端线，非差分' },
+  { pin: 81, port: 'PD0', grp: 'CAN', net: 'CAN1_1_N', use: 'CAN1_RX（上位机侧）', node: '&can1', note: '主控制器，Bank 0–13' },
+  { pin: 82, port: 'PD1', grp: 'CAN', net: 'CAN1_1_P', use: 'CAN1_TX（上位机侧）', node: '&can1', note: '' },
+  { pin: 91, port: 'PB5', grp: 'CAN', net: 'CAN2_1_N', use: 'CAN2_RX（上位机侧）', node: '&can2', note: '依赖 CAN1 时钟与共享过滤器 Bank 14–27' },
+  { pin: 92, port: 'PB6', grp: 'CAN', net: 'CAN2_1_P', use: 'CAN2_TX（上位机侧）', node: '&can2', note: '' },
+  { pin: 89, port: 'PB3', grp: 'CAN', net: 'CAN3_1_N', use: 'CAN3_RX（DSP 侧）', node: '&can3', note: '复用 JTAG JTDO，保持 SWD' },
+  { pin: 90, port: 'PB4', grp: 'CAN', net: 'CAN3_1_P', use: 'CAN3_TX（DSP 侧）', node: '&can3', note: '复用 JTAG NJTRST，保持 SWD' },
+  { pin: 53, port: 'PB14', grp: 'RS485', net: 'RS485_TXD1', use: 'USART1_TX 重映射', node: '&usart1', note: '不作为 Shell 通道' },
+  { pin: 54, port: 'PB15', grp: 'RS485', net: 'RS485_RXD1', use: 'USART1_RX 重映射', node: '&usart1', note: '' },
+  { pin: 55, port: 'PD8', grp: 'RS485', net: 'RS485_DIR1', use: 'DE/RE 方向控制', node: 'gpio(GPIOD)', note: 'M4 由应用 GPIO 软件控制，启动默认低' },
+  { pin: 63, port: 'PC6', grp: 'USB', net: 'VBUS_OC', use: '过流检测（低有效）', node: 'gpio(GPIOC)', note: '有效立即关 PC7 并锁定至复位' },
+  { pin: 64, port: 'PC7', grp: 'USB', net: 'VBUS_EN', use: 'VBUS 电源使能', node: 'gpio(GPIOC)', note: '上电默认低电平关闭' },
+  { pin: 70, port: 'PA11', grp: 'USB', net: 'USB_N', use: 'USB FS D− (CDC-ACM)', node: '&usbotg_fs', note: '仅与盒内 DSP 交换统一消息' },
+  { pin: 71, port: 'PA12', grp: 'USB', net: 'USB_P', use: 'USB FS D+ (CDC-ACM)', node: '&usbotg_fs', note: '与 USART1 硬件 DE 冲突' },
+  { pin: 77, port: 'PA15', grp: 'SPI', net: 'SPI1_CS', use: 'W25Q256 片选（低有效）', node: '&spi3', note: '网络名 SPI1_* 为误标，实为 SPI3；复用 JTDI' },
+  { pin: 78, port: 'PC10', grp: 'SPI', net: 'SPI1_SCK', use: 'W25Q256 SCK', node: '&spi3', note: '32 MiB 需 4 字节地址' },
+  { pin: 79, port: 'PC11', grp: 'SPI', net: 'SPI1_MISO', use: 'W25Q256 MISO', node: '&spi3', note: '' },
+  { pin: 80, port: 'PC12', grp: 'SPI', net: 'SPI1_MOSI', use: 'W25Q256 MOSI', node: '&spi3', note: '' },
+  { pin: 40, port: 'PE10', grp: 'SWD', net: 'D6', use: '状态灯 D6（高有效）', node: 'gpio(GPIOE)', note: '常亮/1Hz/4Hz/双闪/灭' },
+  { pin: 72, port: 'PA13', grp: 'SWD', net: 'JTMS/SWDIO', use: 'SWD 数据 / RTT Shell', node: '&swd', note: 'RTT Channel 0' },
+  { pin: 76, port: 'PA14', grp: 'SWD', net: 'JTCK/SWDCLK', use: 'SWD 时钟', node: '&swd', note: '' }
+];
+
+function renderDiag() {
+  const items = SimBoard.selftestResults.length ? SimBoard.selftestResults : SimBoard.buildSelftestItems().map(x => ({ ...x, pending: true }));
+  const pass = items.filter(x => !x.pending && x.ok).length;
+  const warn = items.filter(x => !x.pending && !x.ok && x.warn).length;
+  const fail = items.filter(x => !x.pending && !x.ok && !x.warn).length;
+  $('selftestSummary').textContent = SimBoard.selftestResults.length ? `PASS ${pass} / WARN ${warn} / FAIL ${fail}` : '待执行';
+  $('selftestBody').innerHTML = items.map(it => {
+    const b = it.pending ? '<span class="badge badge-neutral">待测</span>' : (it.ok ? '<span class="badge badge-ok">PASS</span>' : (it.warn ? '<span class="badge badge-warn">WARN</span>' : '<span class="badge badge-err">FAIL</span>'));
+    return `<tr><td><strong>${esc(it.name)}</strong></td><td class="mono text-muted">${esc(it.ref)}</td><td class="wrap">${esc(it.check)}</td><td>${b}</td><td class="mono wrap">${esc(it.pending ? '—' : it.detail)}</td></tr>`;
+  }).join('');
+
+  $('threadStackBody').innerHTML = THREAD_STACKS.map(t => {
+    const pct = Math.round((t.used / t.size) * 100);
+    return `<tr><td class="mono"><strong>${t.name}</strong></td><td class="num">${t.size} B</td><td class="num">${t.used} B</td>
+      <td><div class="progress"><div class="progress-fill ${pct>75?'warn':'ok'}" style="width:${pct}%"></div></div></td>
+      <td><span class="badge badge-ok">${t.wdt}</span></td></tr>`;
+  }).join('');
+
+  const res = [
+    { label: '内部 Flash BIN (slot0 上限 384 KiB)', val: '253.8 / 384 KiB', pct: 66.1, cls: 'ok' },
+    { label: '普通 SRAM (含对齐，预警值 320 KiB)', val: '272.5 / 384 KiB', pct: 71.0, cls: '' },
+    { label: 'DTCM 独立内存 (暂未主动分配)', val: '0 / 128 KiB', pct: 0, cls: 'ok' },
+    { label: '外部 W25Q256 SPI NOR 总容量', val: '22.5 / 32.0 MiB 已分区', pct: 70.3, cls: '' }
+  ];
+  $('resourceBars').innerHTML = res.map(r => `
+    <div style="margin-bottom:12px;">
+      <div class="flex-row space-between" style="font-size:12px;margin-bottom:4px;"><span>${r.label}</span><span class="mono">${r.val}</span></div>
+      <div class="progress"><div class="progress-fill ${r.cls}" style="width:${r.pct}%"></div></div>
+    </div>`).join('');
+
+  const gf = $('pinGroupFilter').value;
+  const q = $('pinSearch').value.trim().toLowerCase();
+  const rows = PINOUT_DATA.filter(p => (gf === 'all' || p.grp === gf) &&
+    (!q || `${p.pin} ${p.port} ${p.net} ${p.use} ${p.node} ${p.note}`.toLowerCase().includes(q)));
+  $('pinTableBody').innerHTML = rows.map(p => `<tr>
+    <td class="num">${p.pin}</td><td class="mono"><strong>${esc(p.port)}</strong></td>
+    <td><span class="badge badge-neutral">${esc(p.grp)}</span></td>
+    <td class="mono">${esc(p.net)}</td><td class="wrap">${esc(p.use)}</td>
+    <td class="mono text-muted">${esc(p.node)}</td><td class="wrap text-muted">${esc(p.note)}</td>
+  </tr>`).join('');
+}
+
+$('pinGroupFilter').onchange = renderDiag;
+$('pinSearch').oninput = renderDiag;
+$('btnRunSelftest').onclick = () => {
+  const full = SimBoard.buildSelftestItems();
+  SimBoard.selftestResults = [];
+  full.forEach((it, idx) => {
+    setTimeout(() => {
+      SimBoard.selftestResults.push(it);
+      renderDiag();
+      if (idx === full.length - 1) {
+        const fail = full.filter(x => !x.ok && !x.warn).length;
+        toast(fail ? 'err' : 'ok', '自检执行完成 (SIMULATED)', fail ? `发现 ${fail} 项故障` : '关键项检查结束');
+      }
+    }, (idx + 1) * 90);
+  });
+};
+$('btnExportSelftest').onclick = () => {
+  const items = SimBoard.selftestResults.length ? SimBoard.selftestResults : SimBoard.buildSelftestItems();
+  let md = `# 变流模块通讯板自检报告（仿真原型）\n\n> **警告**：本报告生成自离线 HTML 仿真原型，**不代表真实接口或实板验收通过**。\n\n| 项目 | 需求 | 结果 | 详情 |\n| --- | --- | --- | --- |\n`;
+  md += items.map(it => `| ${it.name} | ${it.ref} | ${it.ok ? 'PASS' : (it.warn ? 'WARN' : 'FAIL')} | ${it.detail} |`).join('\n');
+  downloadTextFile('bianliu_selftest_simulated.md', md, 'text/markdown;charset=utf-8');
+  toast('ok', '已导出自检报告', 'bianliu_selftest_simulated.md');
+};
+
+/* ============================================================================
+ * 14. 全局刷新与仿真时钟循环
+ * ============================================================================ */
+function refreshHeaderAndStatus() {
+  const d6 = SimBoard.getD6State();
+  $('d6Dot').className = 'd6-dot ' + d6.mode;
+  $('d6Text').textContent = 'D6: ' + d6.label;
+  $('d6Pill').title = `D6 状态灯 (PE10): ${d6.reason}`;
+  $('btnConnect').textContent = SimBoard.connected ? '已连接' : '已断开';
+  $('btnConnect').className = 'btn btn-sm ' + (SimBoard.connected ? 'btn-success' : 'btn-danger');
+  $('btnAutoTraffic').textContent = '自动流量: ' + (SimBoard.autoTraffic ? '开' : '关');
+
+  const avail = PORT_ORDER.filter(p => SimBoard.isAvailable(p)).length;
+  $('sbConnDot').className = 'status-dot' + (SimBoard.connected ? '' : ' off');
+  $('sbConnText').textContent = SimBoard.connected ? '仿真已连接' : '未连接';
+  $('sbPorts').textContent = `可用端口: ${avail}/6`;
+  $('sbForwarded').textContent = `累计扇出: ${SimBoard.totalForwarded}`;
+  $('sbAlerts').textContent = `告警: ${SimBoard.alertCount}`;
+  $('sbUptime').textContent = `uptime=${SimBoard.uptimeMs}ms`;
+  $('sbTimeSync').textContent = SimBoard.timeSynced ? '时间: 已对时 (RAM)' : '时间: 未同步';
+}
+
+function refreshAllUI() {
+  refreshHeaderAndStatus();
+  renderOverview();
+  renderRouting();
+  renderTraceTable();
+  renderStorage();
+  renderConfig();
+  renderOta();
+  renderDiag();
+}
+
+// 初始化运行
+SimBoard.init();
+renderMsgLabPreview();
+appendTerm('*** Booting Zephyr OS build v4.5.0 (SIMULATED PROTOTYPE) ***', 'log');
+appendTerm('bianliu_comm 0.6.0-m5; protocol=1; phase=M5', 'ok');
+appendTerm('输入 help 查看全部可用命令，或点击右侧快捷命令面板。', 'log');
+refreshAllUI();
+
+// 每秒更新时钟、吞吐曲线和自动仿真业务流量
+setInterval(() => {
+  if (!SimBoard.connected) return;
+  SimBoard.uptimeMs += 1000;
+  if (SimBoard.autoTraffic && !SimBoard.coreFault && !SimBoard.booting) {
+    const r = Math.random();
+    const src = r < 0.35 ? 'eth' : (r < 0.55 ? 'can1' : (r < 0.7 ? 'rs485' : (r < 0.9 ? 'can3' : 'usb')));
+    if (SimBoard.isAvailable(src)) {
+      const len = [4, 8, 16, 24][Math.floor(Math.random() * 4)];
+      const pay = new Uint8Array(len);
+      for (let i = 0; i < len; i++) pay[i] = Math.floor(Math.random() * 256);
+      const id = 0x1000 + Math.floor(Math.random() * 0x400);
+      SimBoard.injectMessage(src, ProtocolEngine.encodeUnified(1, Math.random() > 0.5 ? 1 : 0, id, pay).frame);
+    }
+  }
+  SimBoard.throughputHist.hostToDsp.push(SimBoard.throughputHist.curH);
+  SimBoard.throughputHist.hostToDsp.shift();
+  SimBoard.throughputHist.dspToHost.push(SimBoard.throughputHist.curD);
+  SimBoard.throughputHist.dspToHost.shift();
+  SimBoard.throughputHist.curH = 0;
+  SimBoard.throughputHist.curD = 0;
+  refreshHeaderAndStatus();
+  if ($('page-overview').classList.contains('active')) renderOverview();
+  if ($('page-routing').classList.contains('active')) renderRouting();
+  if ($('page-msglab').classList.contains('active')) renderTraceTable();
+}, 1000);
+
+})();
+</script>
+</body>
+</html>
