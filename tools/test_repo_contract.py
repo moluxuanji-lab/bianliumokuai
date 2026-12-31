@@ -37,6 +37,14 @@ class RepositoryContract(unittest.TestCase):
         self.assertIn("SHA256SUMS.txt", workflow)
         self.assertIn("ctest", workflow)
 
+    def test_zephyr_dependencies_installed_before_export(self):
+        workflow = self.read(".github/workflows/build-release.yml")
+        commands = [line.strip() for line in workflow.splitlines()]
+        install = commands.index(
+            'python -m pip install -r "$(west config manifest.path)/scripts/requirements.txt"'
+        )
+        self.assertLess(install, commands.index("west zephyr-export"))
+
     def test_gitee_mirror_workflow(self):
         mirror = self.read(".github/workflows/mirror-gitee.yml")
         self.assertIn("GITEE_TOKEN", mirror)

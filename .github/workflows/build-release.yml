@@ -50,8 +50,9 @@ jobs:
           west init -m https://github.com/zephyrproject-rtos/zephyr --mr v4.5.1 "$RUNNER_TEMP/zephyr_ws"
           cd "$RUNNER_TEMP/zephyr_ws"
           west update --narrow -o=--depth=1
-          west zephyr-export
+          # Zephyr's export extension imports jsonschema at load time.
           python -m pip install -r "$(west config manifest.path)/scripts/requirements.txt"
+          west zephyr-export
       - name: Install Zephyr SDK 1.0.1
         run: |
           sdk_archive="zephyr-sdk-1.0.1_linux-x86_64_minimal.tar.xz"
