@@ -2,6 +2,7 @@
 """Check repository configuration contracts without building or touching hardware."""
 import json
 from pathlib import Path
+import re
 import sys
 import unittest
 
@@ -56,11 +57,33 @@ class RepositoryContract(unittest.TestCase):
 
     def test_zephyr_dependencies_installed_before_export(self):
         workflow = self.read(".github/workflows/build-release.yml")
-        commands = [line.strip() for line in workflow.splitlines()]
-        install = commands.index(
-            'python -m pip install -r "$(west config manifest.path)/scripts/requirements.txt"'
-        )
-        self.assertLess(install, commands.index("west zephyr-export"))
+        self.assertLess(workflow.index('python -m pip install -r "$reqs"'),
+                        workflow.index("west zephyr-export"))
+
+    def test_ci_runs_firmware_tests_and_pins_what_it_installs(self):
+        workflow = self.read(".github/workflows/build-release.yml")
+        self.assertIn("tools/dev.py test-firmware", workflow)
+        self.assertIn("ci-constraints.txt", workflow)
+        self.assertIn("sha256sum -c", workflow)
+        self.assertIsNone(re.search(r"uses:\s*\S+@v\d", workflow),
+                          "actions must be pinned to commits")
+        # west update imports packages from Zephyr's requirements, so they come first.
+        self.assertLess(workflow.index("python -m pip install -r"),
+                        workflow.index("west update --narrow"))
+        # twister looks QEMU up on PATH and, finding none, only builds the tests.
+        self.assertIn('echo "$qemu_bin" >> "$GITHUB_PATH"', workflow)
+        self.assertIn('qemu_bin="$sdk_root/hosttools/sysroots/x86_64-pokysdk-linux/usr/bin"',
+                      workflow)
+        # Every job is bounded and prints which commit it actually checked out.
+        self.assertEqual(workflow.count("timeout-minutes:"), workflow.count("runs-on:"))
+        self.assertEqual(workflow.count("checked_out=$GITHUB_SHA"), workflow.count("runs-on:"))
+
+    def test_release_is_a_gated_draft(self):
+        workflow = self.read(".github/workflows/build-release.yml")
+        self.assertIn("--draft", workflow)
+        self.assertIn("merge-base --is-ancestor", workflow)
+        self.assertNotIn("--clobber", workflow)
+        self.assertIn("实板验收", workflow)
 
     def test_gitee_mirror_workflow(self):
         mirror = self.read(".github/workflows/mirror-gitee.yml")
@@ -68,6 +91,10 @@ class RepositoryContract(unittest.TestCase):
         self.assertIn("https://gitee.com/", mirror)
         self.assertIn("push --dry-run", mirror)
         self.assertIn("tags: ['**']", mirror)
+
+    def test_actions_are_kept_up_to_date_by_dependabot(self):
+        dependabot = self.read(".github/dependabot.yml")
+        self.assertIn("package-ecosystem: github-actions", dependabot)
 
     def test_own_sources_declare_the_project_license(self):
         files = list(self.own_source_files())
