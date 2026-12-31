@@ -54,13 +54,13 @@ jobs:
           # Zephyr's export extension imports jsonschema at load time.
           python -m pip install -r "$(west config manifest.path)/scripts/requirements.txt"
           west zephyr-export
-      - name: Run message and six-port router Ztests
+      - name: Run message, router and startup Ztests
         shell: bash
         env:
           ZEPHYR_TOOLCHAIN_VARIANT: host
         run: |
           cd "$RUNNER_TEMP/zephyr_ws"
-          for module in message router; do
+          for module in message router startup; do
             echo "::group::Ztest $module"
             build_dir="$GITHUB_WORKSPACE/build/ztest/$module"
             west build -b native_sim/native/64 -d "$build_dir" "$GITHUB_WORKSPACE/tests/$module"
