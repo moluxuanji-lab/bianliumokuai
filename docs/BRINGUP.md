@@ -17,7 +17,8 @@
 ## 2027-01-01 实板记录
 
 - 台架：J-Link V9 S/N `150711394`，SWD 1000 kHz，VTref 3.29–3.31 V；CPUID `0x411FC270`，DBGMCU IDCODE `0x10016451`（DEV_ID `0x451`），Flash 1 MiB。`FLASH_OPTCR=0xFFFFAAFD` 未修改，`nDBANK=1` 为 single-bank。
-- 镜像：`zephyr.hex` 写入后 J-Link Program & Verify 通过；60,480 B 独立回读与本地 BIN 逐字节一致，SHA-256 为 `EB12954A792C798C0CD3507B98EC466CD73F1B38E6B26EEC4ADEB0B212C07E26`。
+- 首次烧录：`zephyr.hex` 写入时 J-Link 执行擦除、编程并通过 Program & Verify（`build/hw-flash.log`）；后续对 `ebc0b3a`、`3264fc1` 执行 `loadfile` 时 CRC 比对匹配，跳过擦除和编程。
+- 独立只读回读：另起不含 `loadfile` 或擦写的 J-Link Commander 会话，`build/hw-readonly-3264fc1.log` 记录 14 段 `CPU_ReadMem` 覆盖 `0x08000000–0x0800EC3F` 共 60,480 B，且未出现 `Read from flash cache`；导出 `build/flash-readback-direct.bin` 与本地 BIN 逐字节一致，SHA-256 为 `EB12954A792C798C0CD3507B98EC466CD73F1B38E6B26EEC4ADEB0B212C07E26`。此前同烧录会话的 `savebin` 明确来自 J-Link flash cache，不单独作为目标 Flash 回读证据。
 - 启动与 Shell：RTT 输出当前镜像的 Zephyr 4.5.1 横幅、`Bianliu 0.1.0: ready; physical communication links disabled` 和 `USB VBUS disabled; RS485 DE inactive`；`version`、`status`、`route status`、`route stats`、`kernel thread stacks` 返回正确。六口均为 `enabled=1 ready=0 tx_queue=0/16` 且累计 `tx_enqueued=0`。
 - 时钟：实时 `RCC_CR=0x03077883`，`HSEON/HSERDY/HSEBYP/PLLON/PLLRDY` 均置位；`PLLCFGR=0x29403604`、`CFGR=0x0000940A`，`SystemCoreClock=216000000`。寄存器链路确认 HSE bypass 为预期配置，PH0 物理波形由维护者明确在 PR #4 不检并保持未验证。
 - 安全 GPIO：PC7=0、PD8=0；`GPIOC_IDR[6]=1`（低有效过流未触发）。PE10 在 250 ms 连续采样中约每 500 ms 翻转。复位运行态 `GPIOE_IDR=0x00007BFD`，其中 PE4 为高；原理图确认 PE4 经 R21 连到带 R28 10 kΩ 上拉和 C17 0.1 µF 的 `NRST-8720`。
