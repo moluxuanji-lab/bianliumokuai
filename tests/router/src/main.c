@@ -352,6 +352,9 @@ ZTEST(router, test_short_wire_is_counted_only_on_available_source)
 
 	zassert_ok(comm_router_set_ready(COMM_PORT_ETH, false));
 	zassert_equal(comm_router_submit_wire(COMM_PORT_ETH, golden, 1U), -ENETDOWN);
+	zassert_ok(comm_router_get_snapshot(&snapshot));
+	zassert_equal(snapshot.ports[COMM_PORT_ETH].stats.validation_errors, 0U);
+	zassert_equal(snapshot.ports[COMM_PORT_ETH].stats.rx_dropped, 0U);
 	zassert_ok(comm_router_set_ready(COMM_PORT_ETH, true));
 	zassert_equal(comm_router_submit_wire(COMM_PORT_ETH, golden, 1U), -EMSGSIZE);
 	zassert_ok(comm_router_get_snapshot(&snapshot));
