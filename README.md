@@ -28,6 +28,17 @@
 
 ## 构建
 
+用 VS Code 打开仓库根目录的 `bianliumokuai.code-workspace`。它把 `firmware` 和
+`../../../zephyr_workspace/zephyrproject` 分别作为应用和 West 工作区。此相对路径适用于
+`%USERPROFILE%/Project/FireSystem/bianliumokuai` 的布局。两台电脑各自设置
+`ZEPHYR_BASE` 和 `ZEPHYR_SDK_INSTALL_DIR`，前者应指向该 West 工作区的 `deps/zephyr`。
+Qt 工具按系统盘下的 `Qt/6.12.0/mingw_64` 和 `Qt/Tools` 布局配置。
+
+`tools/dev.py` 读取共享的 `.bianliu.json`，默认环境脚本是当前用户的
+`~/.zinstaller/env.ps1`。需要单机覆盖时，在仓库根目录新建 Git 忽略的
+`.bianliu.local.json`，例如 `{"envScript": "tools/custom-env.ps1"}`。
+相对路径以仓库根目录为准。工具路径优先使用环境变量，其次是单机配置，再用共享配置。
+
 现有依赖：Zephyr 4.5.1 工作区、Zephyr SDK 1.0.1、`.zinstaller` Python/主机工具。无需下载依赖。
 
 在仓库根目录使用统一开发入口：
