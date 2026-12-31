@@ -91,6 +91,9 @@ class RepositoryContract(unittest.TestCase):
         self.assertIn("https://gitee.com/", mirror)
         self.assertIn("push --dry-run", mirror)
         self.assertIn("tags: ['**']", mirror)
+        self.assertIn("configured", mirror)
+        self.assertNotIn("--force", mirror)
+        self.assertNotIn("ubuntu-latest", mirror)
 
     def test_actions_are_kept_up_to_date_by_dependabot(self):
         dependabot = self.read(".github/dependabot.yml")
