@@ -2,6 +2,8 @@
 
 基于 Qt Widgets 与 [ElaWidgetTools](UPSTREAM.md) 的最小空白窗口工程。
 
+本目录下除 `third_party/ElaWidgetTools/`（上游 MIT License）外的自有源码采用 GPL-3.0-or-later。
+
 ## 目录结构
 
 | 路径 | 说明 |

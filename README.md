@@ -2,7 +2,7 @@
 
 基于 Zephyr 4.5.1 的独立应用。首轮包含 STM32F765VG 板级启动配置、统一消息编解码、六口路由内核。**实板尚未验证，六个物理通信接口均未启动。**
 
-自有代码采用 GPL-3.0-or-later；`desktop/` 基于 GitHub 社区组件库 ElaWidgetTools（MIT License），第三方代码沿用各自目录或源文件中的许可证声明。
+本仓库自有代码采用 GPL-3.0-or-later，包括 `firmware/`、`tests/`、`tools/` 以及 `desktop/` 下除 `third_party/` 外的源码；`desktop/third_party/ElaWidgetTools/` 为上游组件库 ElaWidgetTools（MIT License），其余第三方代码沿用各自目录或源文件中的许可证声明。
 
 ## 目录结构
 

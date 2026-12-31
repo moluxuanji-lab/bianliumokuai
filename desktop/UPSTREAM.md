@@ -8,6 +8,8 @@
 - 存放路径：`third_party/ElaWidgetTools`
 - 许可证：MIT（见 `third_party/ElaWidgetTools/LICENSE`）
 
+`third_party/ElaWidgetTools/` 保持上游 MIT License；`desktop/` 下除该目录外的自有源码采用 GPL-3.0-or-later。
+
 ## 引入说明
 
 - 已清空原 `FluentHMI-Studio` 相关源码、第三方库、示例与资源文件。
