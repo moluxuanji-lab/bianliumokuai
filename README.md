@@ -53,7 +53,7 @@ python tools/dev.py test
 
 ## CI 与发布
 
-`.github/workflows/build-release.yml` 在 push 和 PR 时运行工具脚本回归测试、固件构建以及桌面端构建测试；推送 `v*` 标签时发布 `firmware.elf`、`firmware.hex`、`firmware.bin` 与 `SHA256SUMS.txt`。本地可用 `python tools/release.py --input firmware/build/primary/zephyr --output dist --tag v0.1.0` 生成同套资产。
+`.github/workflows/build-release.yml` 在 PR、推送到 `main`、推送 `v*` 标签或手动触发时运行工具脚本回归、[消息编解码与六口路由 Ztest](tests/README.md)、STM32 固件编译和桌面端构建测试。推送 `v*` 标签且检查通过后发布 `firmware.elf`、`firmware.hex`、`firmware.bin` 与 `SHA256SUMS.txt`。本地可用 `python tools/release.py --input firmware/build/primary/zephyr --output dist --tag v0.1.0` 生成同套资产。
 
 `.github/workflows/mirror-gitee.yml` 会在 `main` 推送、标签推送、每日定时和手动触发时把 `main` 与全部 tag 镜像到 Gitee；需要在仓库 secret 中配置 `GITEE_TOKEN`，并确保 Gitee 仓库与工作流中的目标地址一致。
 

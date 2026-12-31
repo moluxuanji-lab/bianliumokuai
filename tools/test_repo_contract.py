@@ -278,6 +278,15 @@ class RepositoryContract(unittest.TestCase):
         self.assertIn("SHA256SUMS.txt", workflow)
         self.assertIn("ctest", workflow)
 
+    def test_firmware_check_runs_both_module_suites(self):
+        workflow = self.read(".github/workflows/build-release.yml")
+        firmware = workflow.split("\n  firmware:\n", 1)[1].split("\n  desktop:\n", 1)[0]
+        self.assertIn("for module in message router; do", firmware)
+        self.assertIn('west build -b native_sim/native/64 -d "$build_dir" "$GITHUB_WORKSPACE/tests/$module"', firmware)
+        self.assertIn('timeout 60s "$build_dir/zephyr/zephyr.exe"', firmware)
+        self.assertIn("PROJECT EXECUTION SUCCESSFUL", firmware)
+        self.assertNotIn("continue-on-error: true", firmware)
+
     def test_zephyr_dependencies_installed_before_export(self):
         workflow = self.read(".github/workflows/build-release.yml")
         commands = [line.strip() for line in workflow.splitlines()]
