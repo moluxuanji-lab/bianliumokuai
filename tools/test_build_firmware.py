@@ -129,8 +129,32 @@ class ReadOnlyProtection(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ):
             os.environ.pop("BIANLIU_READONLY_ROOT", None)
             readonly_root = Path(tmp) / "zephyr_workspace"
-            zephyr_base = readonly_root / "zephyrproject" / "deps" / "zephyr"
+            workspace = readonly_root / "zephyrproject"
+            (workspace / ".west").mkdir(parents=True)
+            zephyr_base = workspace / "deps" / "zephyr"
             self.assertEqual(build_firmware.resolve_readonly_root(zephyr_base), readonly_root.resolve())
+
+    def test_derived_root_uses_actual_west_workspace_depth(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ):
+            os.environ.pop("BIANLIU_READONLY_ROOT", None)
+            root = Path(tmp)
+            workspace = root / "_temp" / "zephyr_ws"
+            (workspace / ".west").mkdir(parents=True)
+            zephyr_base = workspace / "zephyr"
+            app = root / "bianliumokuai" / "bianliumokuai"
+            self.assertEqual(build_firmware.resolve_readonly_root(zephyr_base), workspace.parent.resolve())
+            build_firmware.validate_layout(zephyr_base, app)
+
+    def test_missing_west_marker_falls_back_to_source_workspace(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ):
+            os.environ.pop("BIANLIU_READONLY_ROOT", None)
+            source_workspace = Path(tmp) / "zephyr_workspace" / "zephyrproject"
+            zephyr_base = source_workspace / "deps" / "zephyr"
+            self.assertEqual(
+                build_firmware.resolve_readonly_root(zephyr_base), source_workspace.resolve()
+            )
+            with self.assertRaisesRegex(RuntimeError, "outside the read-only Zephyr workspace"):
+                build_firmware.validate_layout(zephyr_base, source_workspace / "app")
 
     def test_environment_overrides_derived_root(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -144,7 +168,9 @@ class ReadOnlyProtection(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ):
             os.environ.pop("BIANLIU_READONLY_ROOT", None)
             readonly_root = Path(tmp) / "zephyr_workspace"
-            zephyr_base = readonly_root / "zephyrproject" / "deps" / "zephyr"
+            workspace = readonly_root / "zephyrproject"
+            (workspace / ".west").mkdir(parents=True)
+            zephyr_base = workspace / "deps" / "zephyr"
             for app in (readonly_root / "app", readonly_root / "myboarads" / "app"):
                 with self.assertRaisesRegex(RuntimeError, "outside the read-only Zephyr workspace"):
                     build_firmware.validate_layout(zephyr_base, app)

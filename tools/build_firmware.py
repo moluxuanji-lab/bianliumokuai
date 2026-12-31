@@ -60,7 +60,11 @@ def resolve_readonly_root(zephyr_base):
     override = os.environ.get("BIANLIU_READONLY_ROOT")
     if override is not None:
         return Path(override).resolve()
-    return Path(zephyr_base).resolve().parents[2]
+    zephyr_root = Path(zephyr_base).resolve()
+    workspace = west_workspace(zephyr_root)
+    if workspace is not None:
+        return workspace.parent
+    return zephyr_root.parents[1]
 
 
 def validate_layout(zephyr_base, app=APP):
