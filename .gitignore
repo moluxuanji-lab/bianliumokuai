@@ -8,8 +8,9 @@ __pycache__/
 /desktop/build*/
 *.user
 
-# 本地工作区文件（含本机相对路径，不提交）
+# 仅共享变流模块工作区，各机覆盖配置不提交
 /*.code-workspace
+!/bianliumokuai.code-workspace
 /.bianliu.local.json
 
 # 本地发布打包输出

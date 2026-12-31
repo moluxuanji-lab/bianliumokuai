@@ -1,0 +1,28 @@
+{
+    "folders": [
+        { "name": "bianliumokuai", "path": "." },
+        { "name": "firmware", "path": "firmware" },
+        { "name": "zephyrproject", "path": "../../../zephyr_workspace/zephyrproject" }
+    ],
+    "settings": {
+        "terminal.integrated.stickyScroll.enabled": false,
+        "terminal.integrated.env.windows": {
+            "PYTHONDONTWRITEBYTECODE": "1"
+        },
+        "cmake.cmakePath": "${env:SystemDrive}/Qt/Tools/CMake_64/bin/cmake.exe",
+        "cmake.generator": "Ninja",
+        "cmake.sourceDirectory": "${workspaceFolder:bianliumokuai}/desktop",
+        "cmake.buildDirectory": "${workspaceFolder:bianliumokuai}/desktop/build/${buildType}",
+        "cmake.configureOnOpen": false,
+        "cmake.environment": {
+            "PATH": "${env:SystemDrive}/Qt/Tools/Ninja;${env:SystemDrive}/Qt/Tools/mingw1510_64/bin;${env:SystemDrive}/Qt/6.12.0/mingw_64/bin;${env:PATH}",
+            "CMAKE_PREFIX_PATH": "${env:SystemDrive}/Qt/6.12.0/mingw_64",
+            "CC": "${env:SystemDrive}/Qt/Tools/mingw1510_64/bin/gcc.exe",
+            "CXX": "${env:SystemDrive}/Qt/Tools/mingw1510_64/bin/g++.exe"
+        },
+        "cmake.debugConfig": {
+            "MIMode": "gdb",
+            "miDebuggerPath": "${env:SystemDrive}/Qt/Tools/mingw1510_64/bin/gdb.exe"
+        }
+    }
+}
