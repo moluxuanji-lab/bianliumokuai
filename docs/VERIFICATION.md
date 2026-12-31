@@ -8,7 +8,7 @@
 - 开发 BIN 60,480 B；静态 RAM 134,723 B（text 60,100 / data 364 / bss 134,359），均小于 384/256 KiB 预算。
 - 已检查 Zephyr、STM32 HAL、CMSIS 和 SEGGER 的 Git 工作树均无改动。Zephyr 工作区保持只读；基线文件未修改。
 - 软件回归仅使用 `native_sim/native/64`，不使用 QEMU，也不替代实板结果。
-- 实板 J-Link/SWD 烧录、CRC 一致性比对、独立只读回读、RTT 启动、时钟/GPIO 寄存器核对、复位原因和 SWD-only 复用验证见 [BRINGUP.md](BRINGUP.md)。其中独立只读会话记录 15 段 `CPU_ReadMem`（14×4096 B + 1×3136 B）覆盖 60,480 B，未走 J-Link flash cache，导出内容与 BIN 逐字节一致。PR #4 已列出的外部仪表、目检与断电计时项目由维护者明确决定本轮不检，保持未验证且不阻塞；后续接口功能验收不受此决定影响。
+- 实板 J-Link/SWD 烧录、CRC 一致性比对、独立只读回读、RTT 启动、时钟/GPIO 寄存器核对、复位原因和 SWD-only 复用验证见 [BRINGUP.md](BRINGUP.md)。其中独立只读会话记录 15 段 `CPU_ReadMem`（14×4096 B + 1×3136 B）覆盖 60,480 B，每段均先由目标读取，未出现 `Read from flash cache` 的下载缓存命中，导出内容与 BIN 逐字节一致。PR #4 已列出的外部仪表、目检与断电计时项目由维护者明确决定本轮不检，保持未验证且不阻塞；后续接口功能验收不受此决定影响。
 
 ## 可复现验证
 
