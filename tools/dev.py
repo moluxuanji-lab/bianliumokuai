@@ -47,37 +47,56 @@ def zephyr_version(zephyr_base):
     return ".".join(values.get(key, "") for key in ("VERSION_MAJOR", "VERSION_MINOR", "PATCHLEVEL"))
 
 
+def tool_paths():
+    """Resolve shared defaults and optional machine overrides relative to the project."""
+    paths = {}
+    for name in (".bianliu.json", ".bianliu.local.json"):
+        config = ROOT / name
+        if not config.is_file():
+            continue
+        try:
+            values = json.loads(config.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError) as exc:
+            raise SystemExit(f"Cannot read {config}: {exc}") from None
+        if not isinstance(values, dict):
+            raise SystemExit(f"{config} must contain a JSON object")
+        for key, value in values.items():
+            if not isinstance(value, str):
+                raise SystemExit(f"{config}: expected a path string for {key}")
+            paths[key] = ROOT / os.path.expanduser(value) if value else None
+    return paths
+
+
 def find_tools():
-    qt_root = os.environ.get("BIANLIU_QT_ROOT") or "C:/Qt"
+    paths = tool_paths()
+    qt_root = (os.environ.get("BIANLIU_QT_ROOT") or paths.get("qtRoot")
+               or f"{os.environ.get('SystemDrive', 'C:')}/Qt")
     zephyr_base = first_path(
         "BIANLIU_ZEPHYR_BASE",
-        [os.environ.get("ZEPHYR_BASE"),
-         "C:/Users/JINGJINGPENG/zephyr_workspace/zephyrproject/deps/zephyr"],
+        [os.environ.get("ZEPHYR_BASE"), paths.get("zephyrBase")],
         "VERSION",
     )
     sdk_root = first_path(
         "BIANLIU_SDK_ROOT",
-        [os.environ.get("ZEPHYR_SDK_INSTALL_DIR"), "C:/Users/JINGJINGPENG/zephyr-sdk-1.0.1"],
+        [os.environ.get("ZEPHYR_SDK_INSTALL_DIR"), paths.get("sdk")],
         "gnu/arm-zephyr-eabi/bin",
     )
-    env_script = first_path(
-        "BIANLIU_ENV_SCRIPT", ["C:/Users/JINGJINGPENG/.zinstaller/env.ps1"]
-    )
+    env_script = first_path("BIANLIU_ENV_SCRIPT", [paths.get("envScript")])
     qt = first_path(
         "BIANLIU_QT_DIR",
-        [os.environ.get("QT_ROOT_DIR"), f"{qt_root}/6.12.0/mingw_64"],
+        [os.environ.get("QT_ROOT_DIR"), paths.get("qt"), f"{qt_root}/6.12.0/mingw_64"],
     )
     cmake = first_path(
         "BIANLIU_CMAKE",
-        [f"{qt_root}/Tools/CMake_64/bin/cmake.exe", shutil.which("cmake")],
+        [paths.get("cmake"), f"{qt_root}/Tools/CMake_64/bin/cmake.exe", shutil.which("cmake")],
     )
     ninja = first_path(
         "BIANLIU_NINJA",
-        [f"{qt_root}/Tools/Ninja/ninja.exe", shutil.which("ninja")],
+        [paths.get("ninja"), f"{qt_root}/Tools/Ninja/ninja.exe", shutil.which("ninja")],
     )
     mingw = first_path(
         "BIANLIU_MINGW_BIN",
-        [f"{qt_root}/Tools/mingw1510_64/bin"],
+        [paths.get("mingw"), f"{qt_root}/Tools/mingw1510_64/bin"],
         "g++.exe",
     )
     return {

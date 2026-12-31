@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 name: Build and release
 
 on:
@@ -90,7 +91,7 @@ jobs:
           for option in ARM_MPU HW_STACK_PROTECTION KERNEL_THREAD_SHELL_STACKS; do
             grep -Fx "CONFIG_${option}=y" "$build_dir/zephyr/.config"
           done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: firmware-build
           path: |
