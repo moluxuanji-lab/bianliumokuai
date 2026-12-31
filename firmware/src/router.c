@@ -4,6 +4,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/sys/util.h>
 #include <router.h>
+#include <router_test.h>
 
 struct ingress_item {
 	struct comm_message message;
@@ -28,6 +29,10 @@ static struct port_state ports[COMM_PORT_COUNT];
 static struct k_msgq tx_queues[COMM_PORT_COUNT];
 static uint8_t tx_buffers[COMM_PORT_COUNT][COMM_QUEUE_DEPTH * sizeof(struct comm_message)]
 	__aligned(4);
+static const char *const port_names[] = {"eth", "can1", "can2", "rs485", "usb", "can3"};
+
+BUILD_ASSERT(ARRAY_SIZE(port_names) == COMM_PORT_COUNT,
+	     "Add a name for every comm_port value");
 
 static bool valid_port(enum comm_port port)
 {
@@ -46,9 +51,7 @@ static bool opposite_sides(enum comm_port a, enum comm_port b)
 
 const char *comm_port_name(enum comm_port port)
 {
-	static const char *const names[] = {"eth", "can1", "can2", "rs485", "usb", "can3"};
-
-	return valid_port(port) ? names[port] : "invalid";
+	return valid_port(port) ? port_names[port] : "invalid";
 }
 
 int comm_port_parse(const char *name, enum comm_port *port)
@@ -119,6 +122,9 @@ int comm_router_init(void)
 				     K_THREAD_STACK_SIZEOF(router_stack), router_entry,
 				     NULL, NULL, NULL, CONFIG_COMM_ROUTER_PRIORITY, 0, K_NO_WAIT);
 
+	/* The name is diagnostic only and this module logs nothing; a failure here is
+	 * deliberately ignored because it must not fail initialization.
+	 */
 	(void)k_thread_name_set(tid, "comm_router");
 	return 0;
 }
@@ -128,7 +134,7 @@ int comm_router_submit(enum comm_port source, const struct comm_message *message
 	struct ingress_item item;
 	int err;
 
-	if (!valid_port(source)) {
+	if (!valid_port(source) || message == NULL) {
 		return -EINVAL;
 	}
 	if (!initialized) {
@@ -174,7 +180,7 @@ int comm_router_submit_wire(enum comm_port source, const uint8_t *wire, size_t l
 	struct comm_message message;
 	int err;
 
-	if (!valid_port(source)) {
+	if (!valid_port(source) || wire == NULL) {
 		return -EINVAL;
 	}
 	if (!initialized) {
@@ -310,8 +316,7 @@ int comm_router_get_snapshot(struct comm_router_snapshot *snapshot)
 	return 0;
 }
 
-#if defined(CONFIG_ZTEST)
-/* Only the test image can pause the consumer and create ready mock ports. */
+#ifdef CONFIG_ZTEST
 void comm_router_test_reset(bool run)
 {
 	k_thread_suspend(&router_thread);

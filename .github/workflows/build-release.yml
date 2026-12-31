@@ -54,13 +54,13 @@ jobs:
           # Zephyr's export extension imports jsonschema at load time.
           python -m pip install -r "$(west config manifest.path)/scripts/requirements.txt"
           west zephyr-export
-      - name: Run message and six-port router Ztests
+      - name: Run message, router and startup Ztests
         shell: bash
         env:
           ZEPHYR_TOOLCHAIN_VARIANT: host
         run: |
           cd "$RUNNER_TEMP/zephyr_ws"
-          for module in message router; do
+          for module in message router startup; do
             echo "::group::Ztest $module"
             build_dir="$GITHUB_WORKSPACE/build/ztest/$module"
             west build -b native_sim/native/64 -d "$build_dir" "$GITHUB_WORKSPACE/tests/$module"
@@ -83,6 +83,14 @@ jobs:
           export BIANLIU_ZEPHYR_BASE="$zephyr_base"
           export BIANLIU_SDK_ROOT="$RUNNER_TEMP/zephyr-sdk-1.0.1"
           python -B tools/dev.py firmware
+      - name: Check firmware cache and stack diagnostics
+        shell: bash
+        run: |
+          build_dir="firmware/build/primary"
+          grep -Fx "USER_CACHE_DIR:PATH=$GITHUB_WORKSPACE/firmware/build/workbench-cache" "$build_dir/CMakeCache.txt"
+          for option in ARM_MPU HW_STACK_PROTECTION KERNEL_THREAD_SHELL_STACKS; do
+            grep -Fx "CONFIG_${option}=y" "$build_dir/zephyr/.config"
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: firmware-build

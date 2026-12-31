@@ -55,7 +55,10 @@ int comm_router_init(void);
 const char *comm_port_name(enum comm_port port);
 int comm_port_parse(const char *name, enum comm_port *port);
 
-/** Copy into the bounded ingress queue without waiting; returns negative errno on rejection. */
+/** Copy into the bounded ingress queue without waiting; returns negative errno on rejection.
+ * Both submit functions reject NULL with -EINVAL before checking state or updating stats.
+ * Thread only: the copy needs about 1 KiB of caller stack.
+ */
 int comm_router_submit(enum comm_port source, const struct comm_message *message);
 
 /** Validate a wire frame, count malformed input and submit the decoded message. Thread only. */
