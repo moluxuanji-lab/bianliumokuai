@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 #ifndef COMM_BOARD_DESKTOP_MAIN_WINDOW_H
 #define COMM_BOARD_DESKTOP_MAIN_WINDOW_H
 

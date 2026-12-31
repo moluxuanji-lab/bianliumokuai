@@ -66,6 +66,17 @@ def west_workspace(zephyr_base):
     return None
 
 
+def resolve_readonly_root(zephyr_base):
+    override = os.environ.get("BIANLIU_READONLY_ROOT")
+    if override is not None:
+        return Path(override).resolve()
+    zephyr_root = Path(zephyr_base).resolve()
+    workspace = west_workspace(zephyr_root)
+    if workspace is not None:
+        return workspace.parent
+    return zephyr_root.parents[1]
+
+
 def build_env(zephyr_base, sdk):
     env = os.environ.copy()
     zephyr_root = Path(zephyr_base).resolve()
@@ -115,19 +126,20 @@ def checked_project_path(path, root):
     return resolved
 
 
-def check_layout(zephyr_base, app=APP, readonly_root=None, outputs=()):
+def validate_layout(zephyr_base, app=APP, readonly_root=None, outputs=()):
     """Keep the application and its outputs outside all protected workspaces."""
     zephyr_base = Path(zephyr_base).resolve()
-    app = Path(app).resolve()
-    root = readonly_root or os.environ.get("BIANLIU_READONLY_ROOT")
-    protected = [west_workspace(zephyr_base) or zephyr_base]
-    if root:
-        protected.append(Path(root).resolve())
-    if zephyr_base.is_relative_to(app) or any(app.is_relative_to(p) for p in protected):
+    resolved_app = Path(app).resolve()
+    protected = {resolve_readonly_root(zephyr_base), zephyr_base.parents[1],
+                 west_workspace(zephyr_base) or zephyr_base}
+    if readonly_root:
+        protected.add(Path(readonly_root).resolve())
+    if zephyr_base.is_relative_to(resolved_app) or any(
+            resolved_app.is_relative_to(root) for root in protected):
         raise RuntimeError("Application/build must be outside the read-only Zephyr workspace")
     for output in outputs:
         target = checked_project_path(output, app)
-        if any(target.is_relative_to(p) or p.is_relative_to(target) for p in protected):
+        if any(target.is_relative_to(root) or root.is_relative_to(target) for root in protected):
             raise RuntimeError(f"Build output overlaps a read-only workspace: {target}")
 
 
@@ -229,7 +241,7 @@ def build_firmware(zephyr_base, sdk):
     if Path(config["name"]).name != config["name"] or config["name"] == "..":
         raise RuntimeError(f"Invalid Workbench build configuration name: {config['name']}")
     build_dir = APP / "build" / config["name"]
-    check_layout(zephyr_base, app=APP, outputs=(build_dir, APP / "build" / "workbench-cache"))
+    validate_layout(zephyr_base, app=APP, outputs=(build_dir, APP / "build" / "workbench-cache"))
     cache = build_dir / "CMakeCache.txt"
     configure = not cache.is_file()
     pristine = "never"
@@ -274,6 +286,7 @@ def main():
     parser.add_argument("--zephyr-base", type=Path, required=True)
     parser.add_argument("--sdk", type=Path, required=True)
     args = parser.parse_args()
+    validate_layout(args.zephyr_base)
     if (args.zephyr_base / "VERSION").read_text(encoding="utf-8").splitlines()[:3] != [
         "VERSION_MAJOR = 4", "VERSION_MINOR = 5", "PATCHLEVEL = 1",
     ]:

@@ -52,14 +52,14 @@ static int cmd_stats(const struct shell *shell, size_t argc, char **argv)
 		const struct comm_port_stats *s = &snapshot.ports[i].stats;
 
 		shell_print(shell, "%s rx=%llu rx_bytes=%llu dispatched=%llu rx_drop=%llu "
-				    "invalid=%llu unsupported=%llu ingress_full=%llu",
+			    "invalid=%llu unsupported=%llu ingress_full=%llu",
 			    comm_port_name(i), (unsigned long long)s->rx_messages,
 			    (unsigned long long)s->rx_bytes, (unsigned long long)s->rx_dispatched,
 			    (unsigned long long)s->rx_dropped,
 			    (unsigned long long)s->validation_errors,
 			    (unsigned long long)s->unsupported, (unsigned long long)s->ingress_full);
 		shell_print(shell, "  tx_enqueued=%llu tx=%llu tx_bytes=%llu tx_drop=%llu "
-				    "tx_full=%llu tx_error=%llu tx_purged=%llu",
+			    "tx_full=%llu tx_error=%llu tx_purged=%llu",
 			    (unsigned long long)s->tx_enqueued, (unsigned long long)s->tx_messages,
 			    (unsigned long long)s->tx_bytes, (unsigned long long)s->tx_dropped,
 			    (unsigned long long)s->tx_full, (unsigned long long)s->tx_errors,

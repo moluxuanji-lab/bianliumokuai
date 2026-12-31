@@ -1,8 +1,8 @@
 # 变流模块通讯板
 
-基于 Zephyr 4.5.1 的独立应用。首轮包含 STM32F765VG 板级启动配置、统一消息编解码、六口路由内核。**实板尚未验证，六个物理通信接口均未启动。**
+基于 Zephyr 4.5.1 的独立应用。首轮包含 STM32F765VG 板级启动配置、统一消息编解码、六口路由内核。已完成实板 SWD/RTT 启动及基础状态核验，六个物理通信接口尚未接入。具体验证范围见 [BRINGUP.md](docs/BRINGUP.md)。
 
-自有代码采用 GPL-3.0-or-later；`desktop/` 基于 GitHub 社区组件库 ElaWidgetTools（MIT License），第三方代码沿用各自目录或源文件中的许可证声明。
+本仓库自有代码采用 GPL-3.0-or-later，覆盖 `firmware/`、`.github/`、`tests/`、`tools/`、`prototype/` 以及 `desktop/` 下除 `third_party/` 外的源码；`desktop/third_party/` 下的第三方组件以 ElaWidgetTools（MIT License）为主，个别文件（如 `qt6.natvis`）保留上游自身许可声明，其余第三方代码沿用各自目录或源文件中的许可证声明。
 
 ## 目录结构
 
@@ -22,11 +22,22 @@
 
 ## 开发原则
 
-- `C:\Users\JINGJINGPENG\zephyr_workspace` 整个目录只读，不修改 Zephyr、依赖模块、west manifest 或工作区设置。
+- `%USERPROFILE%\zephyr_workspace` 整个目录只读，不修改 Zephyr、依赖模块、west manifest 或工作区设置。
 - 应用、板级文件、测试、构建缓存和输出全部位于本工程；不向 Zephyr 源码树打补丁。
 - 先完成最小实现并验证，再逐口、逐功能扩展。非路由功能优先使用 Zephyr 原生子系统，能力不匹配时修订 SRS。
 
 ## 构建
+
+用 VS Code 打开仓库根目录的 `bianliumokuai.code-workspace`。它把 `firmware` 和
+`../../../zephyr_workspace/zephyrproject` 分别作为应用和 West 工作区。此相对路径适用于
+`%USERPROFILE%/Project/FireSystem/bianliumokuai` 的布局。两台电脑各自设置
+`ZEPHYR_BASE` 和 `ZEPHYR_SDK_INSTALL_DIR`，前者应指向该 West 工作区的 `deps/zephyr`。
+Qt 工具按系统盘下的 `Qt/6.12.0/mingw_64` 和 `Qt/Tools` 布局配置。
+
+`tools/dev.py` 读取共享的 `.bianliu.json`，默认环境脚本是当前用户的
+`~/.zinstaller/env.ps1`。需要单机覆盖时，在仓库根目录新建 Git 忽略的
+`.bianliu.local.json`，例如 `{"envScript": "tools/custom-env.ps1"}`。
+相对路径以仓库根目录为准。工具路径优先使用环境变量，其次是单机配置，再用共享配置。
 
 现有依赖：Zephyr 4.5.1 工作区、Zephyr SDK 1.0.1、`.zinstaller` Python/主机工具。无需下载依赖。
 
@@ -53,7 +64,7 @@ python tools/dev.py test
 
 ## CI 与发布
 
-`.github/workflows/build-release.yml` 在 push 和 PR 时运行工具脚本回归测试、固件构建以及桌面端构建测试；推送 `v*` 标签时发布 `firmware.elf`、`firmware.hex`、`firmware.bin` 与 `SHA256SUMS.txt`。本地可用 `python tools/release.py --input firmware/build/primary/zephyr --output dist --tag v0.1.0` 生成同套资产。
+`.github/workflows/build-release.yml` 在 PR、推送到 `main`、推送 `v*` 标签或手动触发时运行工具脚本回归、[消息编解码与六口路由 Ztest](tests/README.md)、STM32 固件编译和桌面端构建测试。推送 `v*` 标签且检查通过后发布 `firmware.elf`、`firmware.hex`、`firmware.bin` 与 `SHA256SUMS.txt`。本地可用 `python tools/release.py --input firmware/build/primary/zephyr --output dist --tag v0.1.0` 生成同套资产。
 
 `.github/workflows/mirror-gitee.yml` 会在 `main` 推送、标签推送、每日定时和手动触发时把 `main` 与全部 tag 镜像到 Gitee；需要在仓库 secret 中配置 `GITEE_TOKEN`，并确保 Gitee 仓库与工作流中的目标地址一致。
 

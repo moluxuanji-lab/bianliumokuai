@@ -9,9 +9,9 @@ import subprocess
 import sys
 
 if __package__:
-    from .build_firmware import check_layout, checked_project_path
+    from .build_firmware import checked_project_path, validate_layout
 else:
-    from build_firmware import check_layout, checked_project_path
+    from build_firmware import checked_project_path, validate_layout
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,19 +31,6 @@ FIRMWARE_TEST_SCENARIOS = ("bianliu_comm.message", "bianliu_comm.router")
 FIRMWARE_TEST_PLATFORM = "qemu_x86"
 # twister on Windows drains the QEMU console at roughly 60 B/s; see test_firmware().
 WINDOWS_TEST_TIMEOUT_MULTIPLIER = 6
-
-
-def load_local_tools():
-    """Read the optional per-machine tool paths; a broken file is reported, not ignored."""
-    if not LOCAL_TOOLS.is_file():
-        return {}
-    try:
-        local = json.loads(LOCAL_TOOLS.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise SystemExit(f"Cannot read {LOCAL_TOOLS}: {exc}") from None
-    if not isinstance(local, dict):
-        raise SystemExit(f"{LOCAL_TOOLS} must contain a JSON object")
-    return local
 
 
 def first_path(env_name, choices, marker=None):
@@ -76,37 +63,56 @@ def zephyr_version(zephyr_base):
     return ".".join(values.get(key, "") for key in ("VERSION_MAJOR", "VERSION_MINOR", "PATCHLEVEL"))
 
 
+def tool_paths():
+    """Resolve shared defaults and optional machine overrides relative to the project."""
+    paths = {}
+    for name in (".bianliu.json", ".bianliu.local.json"):
+        config = ROOT / name
+        if not config.is_file():
+            continue
+        try:
+            values = json.loads(config.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError) as exc:
+            raise SystemExit(f"Cannot read {config}: {exc}") from None
+        if not isinstance(values, dict):
+            raise SystemExit(f"{config} must contain a JSON object")
+        for key, value in values.items():
+            if not isinstance(value, str):
+                raise SystemExit(f"{config}: expected a path string for {key}")
+            paths[key] = ROOT / os.path.expanduser(value) if value else None
+    return paths
+
+
 def find_tools(local=None):
-    """Locate every tool. An environment variable wins, then the local file, then a default."""
-    if local is None:
-        local = load_local_tools()
-    qt_root = os.environ.get("BIANLIU_QT_ROOT") or local.get("qtRoot") or "C:/Qt"
+    paths = tool_paths() if local is None else local
+    qt_root = (os.environ.get("BIANLIU_QT_ROOT") or paths.get("qtRoot")
+               or f"{os.environ.get('SystemDrive', 'C:')}/Qt")
     zephyr_base = first_path(
         "BIANLIU_ZEPHYR_BASE",
-        [os.environ.get("ZEPHYR_BASE"), local.get("zephyrBase")],
+        [os.environ.get("ZEPHYR_BASE"), paths.get("zephyrBase")],
         "VERSION",
     )
     sdk_root = first_path(
         "BIANLIU_SDK_ROOT",
-        [os.environ.get("ZEPHYR_SDK_INSTALL_DIR"), local.get("sdk")],
+        [os.environ.get("ZEPHYR_SDK_INSTALL_DIR"), paths.get("sdk")],
         "gnu/arm-zephyr-eabi/bin",
     )
-    env_script = first_path("BIANLIU_ENV_SCRIPT", [local.get("envScript")])
+    env_script = first_path("BIANLIU_ENV_SCRIPT", [paths.get("envScript")])
     qt = first_path(
         "BIANLIU_QT_DIR",
-        [os.environ.get("QT_ROOT_DIR"), local.get("qt"), f"{qt_root}/{QT_VERSION}/mingw_64"],
+        [os.environ.get("QT_ROOT_DIR"), paths.get("qt"), f"{qt_root}/{QT_VERSION}/mingw_64"],
     )
     cmake = first_path(
         "BIANLIU_CMAKE",
-        [local.get("cmake"), f"{qt_root}/Tools/CMake_64/bin/cmake.exe", shutil.which("cmake")],
+        [paths.get("cmake"), f"{qt_root}/Tools/CMake_64/bin/cmake.exe", shutil.which("cmake")],
     )
     ninja = first_path(
         "BIANLIU_NINJA",
-        [local.get("ninja"), f"{qt_root}/Tools/Ninja/ninja.exe", shutil.which("ninja")],
+        [paths.get("ninja"), f"{qt_root}/Tools/Ninja/ninja.exe", shutil.which("ninja")],
     )
     mingw = first_path(
         "BIANLIU_MINGW_BIN",
-        [local.get("mingw"), f"{qt_root}/Tools/mingw1510_64/bin"],
+        [paths.get("mingw"), f"{qt_root}/Tools/mingw1510_64/bin"],
         "g++.exe",
     )
     return {
@@ -271,8 +277,8 @@ def test_firmware(tools):
     need(tools, "sdk")
     outdir = ROOT / "build" / "twister-out"
     try:
-        check_layout(tools["zephyrBase"], app=ROOT,
-                     outputs=(outdir, ROOT / "build" / "test-cache"))
+        validate_layout(tools["zephyrBase"], app=ROOT,
+                        outputs=(outdir, ROOT / "build" / "test-cache"))
     except RuntimeError as exc:
         sys.exit(str(exc))
     arguments = ["twister"]

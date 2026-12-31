@@ -24,6 +24,54 @@ def link_directory(target, link):
 
 
 class ToolDiscovery(unittest.TestCase):
+    def test_workspace_uses_relative_roots_and_zephyr_environment(self):
+        workspace = json.loads((dev.ROOT / "bianliumokuai.code-workspace").read_text(encoding="utf-8"))
+        roots = {entry["name"]: entry["path"] for entry in workspace["folders"]}
+        self.assertEqual(roots["bianliumokuai"], ".")
+        self.assertEqual(roots["firmware"], "firmware")
+        self.assertEqual(roots["zephyrproject"], "../../../zephyr_workspace/zephyrproject")
+        settings = json.loads((dev.FIRMWARE / ".vscode/settings.json").read_text(encoding="utf-8"))
+        self.assertEqual(settings["zephyr-workbench.westWorkspace"], "${env:ZEPHYR_BASE}/../..")
+        self.assertEqual(settings["zephyr-workbench.sdk"], "${env:ZEPHYR_SDK_INSTALL_DIR}")
+
+    def test_shared_paths_are_portable_and_local_overrides_are_optional(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            shared = (dev.ROOT / ".bianliu.json").read_text(encoding="utf-8")
+            (root / ".bianliu.json").write_text(shared, encoding="utf-8")
+            script = root / "home dir" / ".zinstaller" / "env.ps1"
+            script.parent.mkdir(parents=True)
+            script.touch()
+            home = str(script.parents[1])
+            env = {"HOME": home, "USERPROFILE": home}
+            with patch.object(dev, "ROOT", root), patch.dict(os.environ, env, clear=True):
+                self.assertEqual(dev.find_tools()["envScript"], str(script))
+                other = root / "custom.ps1"
+                other.touch()
+                local = root / ".bianliu.local.json"
+                local.write_text(json.dumps({"envScript": other.name}), encoding="utf-8")
+                self.assertEqual(dev.find_tools()["envScript"], str(other))
+                os.environ["BIANLIU_ENV_SCRIPT"] = str(script)
+                self.assertEqual(dev.find_tools()["envScript"], str(script))
+                local.write_text("[]", encoding="utf-8")
+                with self.assertRaisesRegex(SystemExit, "bianliu.local.json"):
+                    dev.find_tools()
+
+    def test_zephyr_environment_precedes_existing_machine_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            for name in ("old", "active"):
+                (root / name / "gnu/arm-zephyr-eabi/bin").mkdir(parents=True)
+                (root / name / "VERSION").touch()
+            (root / ".bianliu.local.json").write_text(
+                json.dumps({"zephyrBase": "old", "sdk": "old"}), encoding="utf-8"
+            )
+            active = str(root / "active")
+            env = {"ZEPHYR_BASE": active, "ZEPHYR_SDK_INSTALL_DIR": active}
+            with patch.object(dev, "ROOT", root), patch.dict(os.environ, env, clear=True):
+                tools = dev.find_tools()
+                self.assertEqual((tools["zephyrBase"], tools["sdk"]), (active, active))
+
     def test_first_path_override_and_invalid_override(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -230,11 +278,11 @@ class LocalToolsAndEntryPoints(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             broken = Path(tmp) / ".bianliu.local.json"
             broken.write_text("{", encoding="utf-8")
-            with patch.object(dev, "LOCAL_TOOLS", broken):
+            with patch.object(dev, "ROOT", Path(tmp)):
                 with self.assertRaises(SystemExit):
-                    dev.load_local_tools()
-            with patch.object(dev, "LOCAL_TOOLS", Path(tmp) / "absent.json"):
-                self.assertEqual(dev.load_local_tools(), {})
+                    dev.tool_paths()
+                broken.unlink()
+                self.assertEqual(dev.tool_paths(), {})
 
     def test_offline_test_and_clean_ignore_broken_local_file(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -242,7 +290,7 @@ class LocalToolsAndEntryPoints(unittest.TestCase):
             broken.write_text("{", encoding="utf-8")
             for action, handler in (("test", "run_tests"), ("firmware-clean", "clean_firmware"),
                                     ("desktop-clean", "clean_desktop")):
-                with self.subTest(action=action), patch.object(dev, "LOCAL_TOOLS", broken), \
+                with self.subTest(action=action), patch.object(dev, "ROOT", Path(tmp)), \
                         patch.object(sys, "argv", ["dev.py", action]), patch("sys.stdout"), \
                         patch.object(dev, handler, return_value=0) as run:
                     self.assertEqual(dev.main(), 0)
@@ -257,10 +305,11 @@ class LocalToolsAndEntryPoints(unittest.TestCase):
 
     def test_firmware_tests_run_twister_on_qemu(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
-        (root / "ws" / ".west").mkdir(parents=True)
+        workspace = root / "readonly" / "ws"
+        (workspace / ".west").mkdir(parents=True)
         self.enterContext(patch.object(dev, "ROOT", root / "project"))
-        self.enterContext(patch.dict(os.environ, {"BIANLIU_READONLY_ROOT": str(root / "ws")}))
-        tools = {"zephyrBase": str(root / "ws" / "zephyr"), "sdk": str(root / "sdk"),
+        self.enterContext(patch.dict(os.environ, {"BIANLIU_READONLY_ROOT": str(workspace)}))
+        tools = {"zephyrBase": str(workspace / "zephyr"), "sdk": str(root / "sdk"),
                  "zephyrVersion": dev.EXPECTED_ZEPHYR}
         arguments = [
             "twister", "-T", "tests/message", "-T", "tests/router",
@@ -287,7 +336,7 @@ class LocalToolsAndEntryPoints(unittest.TestCase):
     def test_twister_refuses_redirected_or_protected_output_before_launch(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            ws = root / "ws"
+            ws = root / "readonly" / "ws"
             (ws / ".west").mkdir(parents=True)
             tools = {"zephyrBase": str(ws / "zephyr"), "sdk": str(root / "sdk"),
                      "zephyrVersion": dev.EXPECTED_ZEPHYR}

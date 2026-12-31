@@ -156,7 +156,7 @@ class WarningsLayoutAndVersion(unittest.TestCase):
     def test_layout_guard_protects_the_zephyr_workspace(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
-            workspace = base / "ws"
+            workspace = base / "readonly" / "ws"
             zephyr_base = workspace / "deps" / "zephyr"
             zephyr_base.mkdir(parents=True)
             (workspace / ".west").mkdir()
@@ -166,20 +166,20 @@ class WarningsLayoutAndVersion(unittest.TestCase):
             inside_app.mkdir(parents=True)
 
             with patch.dict(os.environ, {}, clear=True):
-                build_firmware.check_layout(zephyr_base, app=outside_app)
+                build_firmware.validate_layout(zephyr_base, app=outside_app)
                 with self.assertRaises(RuntimeError):
-                    build_firmware.check_layout(zephyr_base, app=inside_app)
+                    build_firmware.validate_layout(zephyr_base, app=inside_app)
                 # Zephyr itself nested inside the application is refused as well.
                 with self.assertRaises(RuntimeError):
-                    build_firmware.check_layout(outside_app, app=outside_app)
+                    build_firmware.validate_layout(outside_app, app=outside_app)
             with patch.dict(os.environ, {"BIANLIU_READONLY_ROOT": str(base / "project")}):
                 with self.assertRaises(RuntimeError):
-                    build_firmware.check_layout(zephyr_base, app=outside_app)
+                    build_firmware.validate_layout(zephyr_base, app=outside_app)
                 with self.assertRaises(RuntimeError):
-                    build_firmware.check_layout(zephyr_base, app=inside_app)
+                    build_firmware.validate_layout(zephyr_base, app=inside_app)
             with self.assertRaises(RuntimeError):
-                build_firmware.check_layout(zephyr_base, app=outside_app,
-                                            readonly_root=base / "project")
+                build_firmware.validate_layout(zephyr_base, app=outside_app,
+                                               readonly_root=base / "project")
 
     def test_build_rejects_escaping_config_before_running_west(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -199,8 +199,10 @@ class WarningsLayoutAndVersion(unittest.TestCase):
     def test_redirected_firmware_outputs_are_rejected_before_west(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            workspace = root / "ws"
+            workspace = root / "readonly" / "ws"
             (workspace / ".west").mkdir(parents=True)
+            build_firmware.validate_layout(workspace / "zephyr", app=root / "firmware",
+                                           outputs=(root / "firmware/build/primary",))
             for name in ("build", "build/primary", "build/workbench-cache"):
                 app = root / name.replace("/", "-") / "firmware"
                 link = app / name
@@ -216,6 +218,74 @@ class WarningsLayoutAndVersion(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "redirected path"):
                         build_firmware.build_firmware(workspace / "zephyr", root / "sdk")
                     run.assert_not_called()
+
+
+class ReadOnlyProtection(unittest.TestCase):
+    def test_default_root_is_derived_from_zephyr_base(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ):
+            os.environ.pop("BIANLIU_READONLY_ROOT", None)
+            readonly_root = Path(tmp) / "zephyr_workspace"
+            workspace = readonly_root / "zephyrproject"
+            (workspace / ".west").mkdir(parents=True)
+            zephyr_base = workspace / "deps" / "zephyr"
+            self.assertEqual(build_firmware.resolve_readonly_root(zephyr_base), readonly_root.resolve())
+
+    def test_derived_root_uses_actual_west_workspace_depth(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ):
+            os.environ.pop("BIANLIU_READONLY_ROOT", None)
+            root = Path(tmp)
+            workspace = root / "_temp" / "zephyr_ws"
+            (workspace / ".west").mkdir(parents=True)
+            zephyr_base = workspace / "zephyr"
+            app = root / "bianliumokuai" / "bianliumokuai"
+            self.assertEqual(build_firmware.resolve_readonly_root(zephyr_base), workspace.parent.resolve())
+            build_firmware.validate_layout(zephyr_base, app)
+
+    def test_missing_west_marker_falls_back_to_source_workspace(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ):
+            os.environ.pop("BIANLIU_READONLY_ROOT", None)
+            source_workspace = Path(tmp) / "zephyr_workspace" / "zephyrproject"
+            zephyr_base = source_workspace / "deps" / "zephyr"
+            self.assertEqual(
+                build_firmware.resolve_readonly_root(zephyr_base), source_workspace.resolve()
+            )
+            with self.assertRaisesRegex(RuntimeError, "outside the read-only Zephyr workspace"):
+                build_firmware.validate_layout(zephyr_base, source_workspace / "app")
+
+    def test_environment_overrides_derived_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            readonly_root = Path(tmp) / "workspace"
+            zephyr_base = readonly_root / "zephyrproject" / "deps" / "zephyr"
+            override = Path(tmp) / "override"
+            with patch.dict(os.environ, {"BIANLIU_READONLY_ROOT": str(override)}):
+                self.assertEqual(build_firmware.resolve_readonly_root(zephyr_base), override.resolve())
+
+    def test_layout_rejects_app_inside_derived_readonly_root(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ):
+            os.environ.pop("BIANLIU_READONLY_ROOT", None)
+            readonly_root = Path(tmp) / "zephyr_workspace"
+            workspace = readonly_root / "zephyrproject"
+            (workspace / ".west").mkdir(parents=True)
+            zephyr_base = workspace / "deps" / "zephyr"
+            for app in (readonly_root / "app", readonly_root / "myboarads" / "app"):
+                with self.assertRaisesRegex(RuntimeError, "outside the read-only Zephyr workspace"):
+                    build_firmware.validate_layout(zephyr_base, app)
+
+    def test_layout_rejects_source_workspace_and_zephyr_base_inside_app_when_overridden(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            readonly_root = Path(tmp) / "zephyr_workspace"
+            source_workspace = readonly_root / "zephyrproject"
+            zephyr_base = source_workspace / "deps" / "zephyr"
+            unrelated_app = Path(tmp) / "application"
+            override = Path(tmp) / "unrelated_override"
+            with patch.dict(os.environ, {"BIANLIU_READONLY_ROOT": str(override)}):
+                with self.assertRaisesRegex(RuntimeError, "outside the read-only Zephyr workspace"):
+                    build_firmware.validate_layout(zephyr_base, override / "app")
+                with self.assertRaisesRegex(RuntimeError, "outside the read-only Zephyr workspace"):
+                    build_firmware.validate_layout(zephyr_base, source_workspace / "app")
+                with self.assertRaisesRegex(RuntimeError, "outside the read-only Zephyr workspace"):
+                    build_firmware.validate_layout(zephyr_base, readonly_root)
+                build_firmware.validate_layout(zephyr_base, unrelated_app)
 
 
 if __name__ == "__main__":
