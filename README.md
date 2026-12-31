@@ -22,7 +22,7 @@
 
 ## 开发原则
 
-- `C:\Users\JINGJINGPENG\zephyr_workspace` 整个目录只读，不修改 Zephyr、依赖模块、west manifest 或工作区设置。
+- `%USERPROFILE%\zephyr_workspace` 整个目录只读，不修改 Zephyr、依赖模块、west manifest 或工作区设置。
 - 应用、板级文件、测试、构建缓存和输出全部位于本工程；不向 Zephyr 源码树打补丁。
 - 先完成最小实现并验证，再逐口、逐功能扩展。非路由功能优先使用 Zephyr 原生子系统，能力不匹配时修订 SRS。
 
