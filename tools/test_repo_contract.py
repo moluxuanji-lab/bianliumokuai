@@ -98,6 +98,12 @@ class RepositoryContract(unittest.TestCase):
         self.assertTrue((ROOT / "tests/README.md").is_file())
         self.assertFalse((ROOT / "tests/core").exists())
 
+    def test_build_output_directories_are_ignored(self):
+        ignored = self.read(".gitignore")
+        for entry in ("/build/", "/firmware/build/", "/dist/", "/release/",
+                      "/.bianliu.local.json"):
+            self.assertIn(entry, ignored)
+
 
 if __name__ == "__main__":
     unittest.main()
