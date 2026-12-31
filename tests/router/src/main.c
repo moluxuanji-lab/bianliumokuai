@@ -36,18 +36,43 @@ static void *router_setup(void)
 {
 	struct comm_router_snapshot snapshot;
 	static const struct comm_message valid = {.id = COMM_FIRST_BUSINESS_ID};
+	struct comm_message message = make_message(0x1234U, 1U);
 
-	/* Only suite setup runs before the one-time initialization. */
+	/* Parameter errors take precedence over initialization state. */
+	zassert_equal(comm_router_submit(COMM_PORT_COUNT, &valid), -EINVAL);
 	zassert_equal(comm_router_submit(COMM_PORT_ETH, NULL), -EINVAL);
+	zassert_equal(comm_router_submit_wire(COMM_PORT_COUNT, golden, sizeof(golden)),
+		      -EINVAL);
 	zassert_equal(comm_router_submit_wire(COMM_PORT_ETH, NULL, sizeof(golden)), -EINVAL);
+	zassert_equal(comm_router_take_tx(COMM_PORT_COUNT, &message), -EINVAL);
+	zassert_equal(comm_router_take_tx(COMM_PORT_ETH, NULL), -EINVAL);
+	zassert_equal(comm_router_report_tx(COMM_PORT_COUNT, 0U, 0), -EINVAL);
+	zassert_equal(comm_router_report_tx(COMM_PORT_ETH, COMM_MAX_PAYLOAD + 1U, 0),
+		      -EINVAL);
+	zassert_equal(comm_router_report_tx(COMM_PORT_ETH, 0U, 1), -EINVAL);
+	zassert_equal(comm_router_set_enabled(COMM_PORT_COUNT, true), -EINVAL);
+	zassert_equal(comm_router_set_ready(COMM_PORT_COUNT, true), -EINVAL);
+	zassert_equal(comm_router_get_snapshot(NULL), -EINVAL);
+
+	/* Valid arguments still report the missing initialization. */
 	zassert_equal(comm_router_submit(COMM_PORT_ETH, &valid), -EACCES);
 	zassert_equal(comm_router_submit_wire(COMM_PORT_ETH, golden, sizeof(golden)), -EACCES);
+	zassert_equal(comm_router_take_tx(COMM_PORT_ETH, &message), -EACCES);
+	zassert_equal(comm_router_report_tx(COMM_PORT_ETH, 0U, 0), -EACCES);
+	zassert_equal(comm_router_set_enabled(COMM_PORT_ETH, true), -EACCES);
+	zassert_equal(comm_router_set_ready(COMM_PORT_ETH, true), -EACCES);
+	zassert_equal(comm_router_get_snapshot(&snapshot), -EACCES);
+
 	zassert_ok(comm_router_init());
 	zassert_equal(comm_router_init(), -EALREADY);
 	zassert_ok(comm_router_get_snapshot(&snapshot));
+	zassert_equal(snapshot.ingress_pending, 0U);
 	for (enum comm_port i = COMM_PORT_ETH; i < COMM_PORT_COUNT; i++) {
 		zassert_true(snapshot.ports[i].enabled);
 		zassert_false(snapshot.ports[i].ready);
+		zassert_equal(snapshot.ports[i].stats.rx_messages, 0U);
+		zassert_equal(snapshot.ports[i].stats.rx_dropped, 0U);
+		zassert_equal(snapshot.ports[i].stats.validation_errors, 0U);
 	}
 	return NULL;
 }
@@ -332,6 +357,26 @@ ZTEST(router, test_short_wire_is_counted_only_on_available_source)
 	zassert_ok(comm_router_get_snapshot(&snapshot));
 	zassert_equal(snapshot.ports[COMM_PORT_ETH].stats.validation_errors, 1U);
 	zassert_equal(snapshot.ports[COMM_PORT_ETH].stats.rx_dropped, 1U);
+	zassert_equal(snapshot.ingress_pending, 0U);
+}
+
+ZTEST(router, test_invalid_message_is_counted_only_on_available_source)
+{
+	struct comm_router_snapshot snapshot;
+	struct comm_message message = make_message(0x1234U, 1U);
+
+	message.length = COMM_MAX_PAYLOAD + 1U;
+	zassert_ok(comm_router_set_ready(COMM_PORT_ETH, false));
+	zassert_equal(comm_router_submit(COMM_PORT_ETH, &message), -ENETDOWN);
+	zassert_ok(comm_router_get_snapshot(&snapshot));
+	zassert_equal(snapshot.ports[COMM_PORT_ETH].stats.validation_errors, 0U);
+	zassert_equal(snapshot.ports[COMM_PORT_ETH].stats.rx_dropped, 0U);
+	zassert_ok(comm_router_set_ready(COMM_PORT_ETH, true));
+	zassert_equal(comm_router_submit(COMM_PORT_ETH, &message), -EMSGSIZE);
+	zassert_ok(comm_router_get_snapshot(&snapshot));
+	zassert_equal(snapshot.ports[COMM_PORT_ETH].stats.validation_errors, 1U);
+	zassert_equal(snapshot.ports[COMM_PORT_ETH].stats.rx_dropped, 1U);
+	zassert_equal(snapshot.ports[COMM_PORT_ETH].stats.rx_messages, 0U);
 	zassert_equal(snapshot.ingress_pending, 0U);
 }
 

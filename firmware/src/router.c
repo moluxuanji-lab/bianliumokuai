@@ -29,6 +29,10 @@ static struct port_state ports[COMM_PORT_COUNT];
 static struct k_msgq tx_queues[COMM_PORT_COUNT];
 static uint8_t tx_buffers[COMM_PORT_COUNT][COMM_QUEUE_DEPTH * sizeof(struct comm_message)]
 	__aligned(4);
+static const char *const port_names[] = {"eth", "can1", "can2", "rs485", "usb", "can3"};
+
+BUILD_ASSERT(ARRAY_SIZE(port_names) == COMM_PORT_COUNT,
+	     "Add a name for every comm_port value");
 
 static bool valid_port(enum comm_port port)
 {
@@ -47,11 +51,7 @@ static bool opposite_sides(enum comm_port a, enum comm_port b)
 
 const char *comm_port_name(enum comm_port port)
 {
-	/* The explicit size makes a port added to the enum without a name a build error. */
-	static const char *const names[COMM_PORT_COUNT] = {"eth", "can1", "can2", "rs485", "usb",
-							   "can3"};
-
-	return valid_port(port) ? names[port] : "invalid";
+	return valid_port(port) ? port_names[port] : "invalid";
 }
 
 int comm_port_parse(const char *name, enum comm_port *port)

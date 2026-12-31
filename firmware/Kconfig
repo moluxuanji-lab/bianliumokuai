@@ -21,7 +21,8 @@ config COMM_ROUTER_PRIORITY
 	help
 	  Zephyr priority of the router thread: 0 is the highest value allowed
 	  here and every value in the range is preemptible. Negative
-	  (cooperative) priorities are excluded so a routing backlog can never
-	  starve the shell or logging threads.
+	  (cooperative) priorities are excluded. A continuously backlogged
+	  router can still delay lower-priority threads, so verify shell and
+	  logging responsiveness on hardware.
 
 endmenu
