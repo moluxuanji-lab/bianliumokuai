@@ -8,15 +8,19 @@
 - 开发 BIN 60,480 B；静态 RAM 134,723 B（text 60,100 / data 364 / bss 134,359），均小于 384/256 KiB 预算。
 - 已检查 Zephyr、STM32 HAL、CMSIS 和 SEGGER 的 Git 工作树均无改动。Zephyr 工作区保持只读；基线文件未修改。
 - 软件回归仅使用 `native_sim/native/64`，不使用 QEMU，也不替代实板结果。
-- 实板 J-Link/SWD 烧录、回读、RTT 启动、时钟/GPIO 寄存器核对、复位原因和 SWD-only 复用验证见 [BRINGUP.md](BRINGUP.md)。这些记录不包含未执行的波形和冷启动测量。
+- 实板 J-Link/SWD 烧录、回读、RTT 启动、时钟/GPIO 寄存器核对、复位原因和 SWD-only 复用验证见 [BRINGUP.md](BRINGUP.md)。PR #4 已列出的外部仪表、目检与断电计时项目由维护者明确决定本轮不检，保持未验证且不阻塞；后续接口功能验收不受此决定影响。
 
 ## 可复现验证
 
 在应用本地运行 `python tools/dev.py firmware` 可重新执行目标板编译，并在控制台输出固件大小报告和编译警告/错误；编译输出保留在 `firmware/build/primary/` 下。验证证据的归档由独立流程负责。
 
-## 尚未执行
+## 维护者明确不检项（未验证，不阻塞 PR #4）
 
-PH0 物理波形、GPIO 静态电压/上电毛刺、D6 目检与真实断电冷启动计时；六口物理收发；CAN/RS485 分片重组；USB 运行期保护；Ethernet DMA/cache 压力；文件系统、持久化、MCUmgr/MCUboot、签名及回滚、看门狗和真实最坏栈水位验收。以上不由本次编译或 SWD/RTT 结果推断为通过。
+维护者于 2027-01-01 明确不再检查 PH0 物理波形、GPIO 静态电压/上电毛刺、D6 目检、真实断电冷启动计时，以及 VCAP 电容参数/电压/纹波。以上项目未执行或数值未取得，不由本次编译或 SWD/RTT 结果推断为通过。
+
+## 后续功能阶段
+
+六口物理收发；CAN/RS485 分片重组；USB 运行期保护；Ethernet DMA/cache 压力；文件系统、持久化、MCUmgr/MCUboot、签名及回滚、看门狗和真实最坏栈水位验收仍按对应模块 PR 单独执行。
 
 ## 原生能力适配
 
