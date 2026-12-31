@@ -2,7 +2,7 @@
 
 基于 Zephyr 4.5.1 的独立应用。首轮包含 STM32F765VG 板级启动配置、统一消息编解码、六口路由内核。**实板尚未验证，六个物理通信接口均未启动。**
 
-本仓库自有代码采用 GPL-3.0-or-later，覆盖 `firmware/`、`.github/`、`tests/`、`tools/`、`prototype/` 以及 `desktop/` 下除 `third_party/` 外的源码；`desktop/third_party/` 下的第三方组件以 ElaWidgetTools（MIT License）为主，个别文件（如 `qt6.natvis`）保留上游自身许可声明，其余第三方代码沿用各自目录或源文件中的许可证声明。
+本仓库自有代码采用 GPL-3.0-or-later，覆盖 `firmware/`、`.github/`、`tests/`、`tools/`、`prototype/` 以及 `desktop/` 下除 `third_party/` 外的源码；`desktop/third_party/` 下为 calvinhxx/Fluent-Qt（MIT License）的 Gallery 源码镜像与许可证，其余第三方代码沿用各自目录或源文件中的许可证声明。
 
 ## 目录结构
 
@@ -12,7 +12,7 @@
 | `firmware/` | Zephyr 固件应用（板级定义、`src/`、`include/`、构建脚本） |
 | `tests/` | 按模块组织的测试源（当前：`message`、`router`） |
 | `tools/` | 开发入口、构建清理、发布打包与工具回归测试 |
-| `desktop/` | Qt 上位机源码（ElaWidgetTools 空窗口工程，见 `desktop/UPSTREAM.md`） |
+| `desktop/` | Qt 上位机源码（Fluent-Qt 桌面端，导航保留 Home / Foundation / Settings，见 `desktop/UPSTREAM.md`） |
 
 ## 分支模型
 
