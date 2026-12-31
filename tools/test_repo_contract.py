@@ -4,7 +4,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import tempfile
 import unittest
@@ -13,16 +12,25 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT_LICENSE = "GPL-3.0-or-later"
 SPDX_LINE = re.compile(r"SPDX-License-Identifier:\s*GPL-3\.0-or-later")
-OWN_ROOTS = ("firmware", "tests", "tools", "desktop")
+OWN_ROOTS = ("firmware", ".github", "tests", "tools", "prototype", "desktop")
+BUILD_DIR_ROOTS = {"firmware", "tests", "desktop"}
 EXPECTED_LICENSED_SOURCES = (
     "firmware/src/main.c",
+    ".github/workflows/build-release.yml",
     "tests/message/src/main.c",
     "tests/router/src/main.c",
     "tools/dev.py",
+    "prototype/index.html",
     "desktop/src/main.cpp",
 )
-NON_SOURCE_NAMES = {".gitignore"}
-NON_SOURCE_SUFFIXES = {".md", ".json", ".rst", ".txt"}
+NON_SOURCE_NAMES = {".gitignore", ".gitkeep", ".gitattributes", ".editorconfig"}
+NON_SOURCE_SUFFIXES = {
+    ".md", ".rst", ".txt", ".json", ".pdf",
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".tif", ".tiff",
+    ".ttf", ".otf", ".woff", ".woff2", ".eot",
+    ".bin", ".elf", ".hex", ".o", ".a", ".so", ".dll", ".exe", ".lib",
+    ".zip", ".gz", ".7z",
+}
 HASH_COMMENT_SUFFIXES = {
     ".py", ".sh", ".bash", ".yml", ".yaml", ".conf", ".cmake", ".mk", ".ps1",
 }
@@ -30,12 +38,9 @@ SLASH_COMMENT_SUFFIXES = {
     ".c", ".h", ".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx", ".inl",
     ".dts", ".dtsi", ".overlay", ".ld", ".lds",
 }
+MARKUP_COMMENT_SUFFIXES = {".html", ".htm", ".xml", ".svg", ".qrc", ".ui", ".xaml"}
 ASSEMBLY_COMMENT_MARKERS = ("/*", "//", "@", ";")
-GIT_ENV_NAMES = {
-    "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CEILING_DIRECTORIES",
-    "GIT_DISCOVERY_ACROSS_FILESYSTEM",
-}
+GIT_TIMEOUT_SECONDS = 30
 
 
 def is_own_source(relative):
@@ -49,6 +54,8 @@ def is_own_source(relative):
 
 def comment_markers(relative):
     suffix = relative.suffix.lower()
+    if suffix in MARKUP_COMMENT_SUFFIXES:
+        return ("<!--",)
     if suffix == ".s":
         return ASSEMBLY_COMMENT_MARKERS
     if (relative.name == "CMakeLists.txt" or relative.name.startswith("Kconfig")
@@ -61,16 +68,21 @@ def comment_markers(relative):
 
 def _strip_block_prefix(line):
     stripped = line.strip()
-    if stripped.startswith("*"):
+    if stripped.startswith(("*", "!")):
         stripped = stripped[1:].lstrip()
     return stripped
 
 
 def _first_comment_lines(text, markers):
+    """Return normalized first-comment lines; shebang and XML/HTML preamble are allowed."""
     lines = text.lstrip("\ufeff").splitlines()
     if not lines:
         return []
     start = 1 if lines[0].startswith("#!") else 0
+    if "<!--" in markers and start < len(lines):
+        preamble = lines[start].lstrip().lower()
+        if preamble.startswith(("<?xml", "<!doctype")) and preamble.rstrip().endswith(">"):
+            start += 1
     if start >= len(lines):
         return []
     first = lines[start].lstrip()
@@ -79,24 +91,37 @@ def _first_comment_lines(text, markers):
     if "/*" in markers and first.startswith("/*"):
         remainder = first[2:]
         if "*/" in remainder:
-            return [remainder.split("*/", 1)[0]]
-        collected = [remainder]
+            return [_strip_block_prefix(remainder.split("*/", 1)[0])]
+        collected = [_strip_block_prefix(remainder)]
         for line in lines[start + 1:]:
             stripped = line.strip()
             if "*/" in stripped:
                 collected.append(_strip_block_prefix(stripped.split("*/", 1)[0]))
-                break
+                return collected
             collected.append(_strip_block_prefix(stripped))
-        return collected
+        return []
+    if "<!--" in markers and first.startswith("<!--"):
+        remainder = first[4:]
+        if "-->" in remainder:
+            return [remainder.split("-->", 1)[0]]
+        collected = [remainder]
+        for line in lines[start + 1:]:
+            stripped = line.strip()
+            if "-->" in stripped:
+                collected.append(stripped.split("-->", 1)[0])
+                return collected
+            collected.append(stripped)
+        return []
     for marker in markers:
-        if marker == "/*":
+        if marker in ("/*", "<!--"):
             continue
         if first.startswith(marker):
             collected = [first[len(marker):]]
             for line in lines[start + 1:]:
                 stripped = line.lstrip()
                 matching = next(
-                    (item for item in markers if item != "/*" and stripped.startswith(item)),
+                    (item for item in markers
+                     if item not in ("/*", "<!--") and stripped.startswith(item)),
                     None,
                 )
                 if matching is None:
@@ -113,15 +138,25 @@ def declares_project_license(text, relative):
     )
 
 
-def _generated_export_path(relative):
-    parts = relative.parts
-    if "__pycache__" in parts or relative.suffix.lower() == ".pyc":
+def _is_build_dir_name(name):
+    return name == "build" or name.startswith(("build-", "build_"))
+
+
+def _generated_dir(relative_dir):
+    parts = relative_dir.parts
+    if not parts:
+        return False
+    if "__pycache__" in parts:
         return True
-    if len(parts) >= 3 and parts[0] == "firmware":
-        return parts[1] == "build" or parts[1].startswith(("build-", "build_"))
-    if len(parts) >= 3 and parts[0] == "desktop":
-        return parts[1].startswith("build")
+    if parts[0] in BUILD_DIR_ROOTS:
+        return any(_is_build_dir_name(part) for part in parts[1:])
     return False
+
+
+def _generated_file_path(relative):
+    if relative.suffix.lower() == ".pyc" or "__pycache__" in relative.parts:
+        return True
+    return _generated_dir(relative.parent)
 
 
 def _walk_export_files(root):
@@ -129,22 +164,38 @@ def _walk_export_files(root):
         base_dir = root / base
         if not base_dir.is_dir():
             continue
-        for path in sorted(base_dir.rglob("*")):
-            if path.is_file() and not _generated_export_path(path.relative_to(root)):
+        for current, dirs, files in os.walk(base_dir, topdown=True, followlinks=False):
+            current_path = Path(current)
+            kept_dirs = []
+            for name in sorted(dirs):
+                directory = current_path / name
+                if directory.is_symlink():
+                    continue
+                if _generated_dir(directory.relative_to(root)):
+                    continue
+                kept_dirs.append(name)
+            dirs[:] = kept_dirs
+            for name in sorted(files):
+                path = current_path / name
+                if path.is_symlink() or not path.is_file():
+                    continue
+                relative = path.relative_to(root)
+                if _generated_file_path(relative):
+                    continue
                 yield path
 
 
 def _run_git(root, *args):
-    env = {
-        name: value for name, value in os.environ.items()
-        if name not in GIT_ENV_NAMES and not name.startswith("GIT_CONFIG_")
-    }
+    env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    env["GIT_CONFIG_NOSYSTEM"] = "1"
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
+    env["GIT_TERMINAL_PROMPT"] = "0"
     return subprocess.run(
         [
             "git", "-c", f"safe.directory={root.resolve().as_posix()}",
             "-C", str(root), *args,
         ],
-        check=True, capture_output=True, env=env,
+        check=True, capture_output=True, env=env, timeout=GIT_TIMEOUT_SECONDS,
     )
 
 
@@ -153,19 +204,29 @@ def _git_tracked_files(root):
         return None
     try:
         completed = _run_git(root, "ls-files", "-z", "--", *OWN_ROOTS)
+    except subprocess.CalledProcessError as error:
+        stderr = error.stderr.decode("utf-8", errors="replace").strip() if error.stderr else ""
+        raise RuntimeError(f"git ls-files failed in {root}: {stderr or error}") from error
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise RuntimeError(f"git ls-files unavailable in {root}: {error}") from error
+    try:
         names = completed.stdout.decode("utf-8").split("\0")
-    except (OSError, subprocess.CalledProcessError, UnicodeDecodeError):
-        return None
+    except UnicodeDecodeError as error:
+        raise RuntimeError(f"git ls-files returned non-UTF-8 paths in {root}") from error
     return [root / name for name in names if name]
 
 
 def own_source_files(root=ROOT):
     tracked = _git_tracked_files(root)
     candidates = tracked if tracked is not None else list(_walk_export_files(root))
-    sources = [
-        path for path in candidates
-        if path.is_file() and is_own_source(path.relative_to(root))
-    ]
+    sources = []
+    for path in candidates:
+        if not path.is_file() or path.is_symlink():
+            continue
+        relative = path.relative_to(root)
+        if _generated_file_path(relative) or not is_own_source(relative):
+            continue
+        sources.append(path)
     return sorted(sources, key=lambda path: path.relative_to(root).as_posix())
 
 
@@ -174,9 +235,14 @@ def license_violations(root=ROOT):
     for path in own_source_files(root):
         relative = path.relative_to(root)
         try:
-            text = path.read_text(encoding="utf-8-sig")
-        except (OSError, UnicodeDecodeError):
-            wrong.append(f"{relative.as_posix()} (not readable UTF-8 text)")
+            raw = path.read_bytes()
+        except OSError as error:
+            wrong.append(f"{relative.as_posix()} (unreadable: {error})")
+            continue
+        try:
+            text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            wrong.append(f"{relative.as_posix()} (not UTF-8 text)")
             continue
         if not declares_project_license(text, relative):
             wrong.append(relative.as_posix())
@@ -239,14 +305,20 @@ class RepositoryContract(unittest.TestCase):
         self.assertIn("Version 3, 29 June 2007", license_text)
         readme = self.read("README.md")
         self.assertIn(f"本仓库自有代码采用 {PROJECT_LICENSE}", readme)
-        self.assertIn("`desktop/third_party/ElaWidgetTools/`", readme)
+        for path in ("`firmware/`", "`.github/`", "`tests/`", "`tools/`",
+                     "`prototype/`", "`desktop/`", "`desktop/third_party/`"):
+            self.assertIn(path, readme)
         self.assertIn("MIT License", readme)
+        self.assertIn("qt6.natvis", readme)
         desktop_readme = self.read("desktop/README.md")
         self.assertIn(PROJECT_LICENSE, desktop_readme)
-        self.assertIn("third_party/ElaWidgetTools/", desktop_readme)
+        self.assertIn("third_party/", desktop_readme)
+        self.assertIn("MIT License", desktop_readme)
         upstream = self.read("desktop/UPSTREAM.md")
         self.assertIn("MIT License", upstream)
         self.assertIn(PROJECT_LICENSE, upstream)
+        self.assertIn("third_party/", upstream)
+        self.assertIn("qt6.natvis", upstream)
         third_party = self.read("desktop/third_party/ElaWidgetTools/LICENSE")
         self.assertIn("MIT License", third_party)
         self.assertIn("Permission is hereby granted, free of charge", third_party)
@@ -269,37 +341,83 @@ class RepositoryContract(unittest.TestCase):
 
 
 class LicenseContractFixtures(unittest.TestCase):
-    def test_accepts_supported_comment_forms(self):
+    def test_accepts_supported_comment_forms_and_discovers_types(self):
         license_line = f"SPDX-License-Identifier: {PROJECT_LICENSE}"
+        hash_header = f"# {license_line}\n"
+        slash_header = f"// {license_line}\n"
+        block_header = f"/* {license_line} */\n"
         cases = [
-            ("firmware/src/main.c", f"/* {license_line} */\nint main(void) {{ return 0; }}\n"),
+            ("firmware/src/main.c", block_header + "int main(void) { return 0; }\n"),
             (
-                "firmware/src/main.c",
+                "firmware/src/block.c",
                 f"/*\n * Copyright Example\n * {license_line}\n */\n",
             ),
-            ("desktop/src/main.cpp", f"// {license_line}\nint main() {{}}\n"),
-            ("tools/dev.py", f"# {license_line}\nprint('ok')\n"),
+            ("firmware/include/router.h", block_header),
+            ("desktop/src/main.cpp", slash_header + "int main() {}\n"),
+            ("desktop/src/doxygen.cpp", f"/** {license_line} */\n"),
+            ("desktop/src/bang.cpp", f"/*! {license_line} */\n"),
+            ("desktop/src/helper.hpp", slash_header),
+            ("tools/dev.py", hash_header + "print('ok')\n"),
             (
-                "tools/dev.py",
-                f"#!/usr/bin/env python3\n# -*- coding: utf-8 -*-\n# {license_line}\n",
+                "tools/shebang.py",
+                f"#!/usr/bin/env python3\n# -*- coding: utf-8 -*-\n{hash_header}",
             ),
-            ("tools/dev.py", f"\ufeff# {license_line}\n"),
-            ("firmware/boards/example/board.dtsi", f"// {license_line}\n"),
-            ("firmware/boards/example/fragment.overlay", f"/* {license_line} */\n"),
-            ("firmware/src/start.S", f"/* {license_line} */\n"),
-            ("firmware/boards/example/linker.ld", f"/* {license_line} */\n"),
-            ("tools/build/helper.sh", f"# {license_line}\n"),
-            ("tools/helper.hpp", f"// {license_line}\n"),
+            ("tools/bom.py", f"\ufeff{hash_header}"),
+            ("tools/script.bash", hash_header),
+            ("tools/setup.ps1", hash_header),
+            ("tools/rules.mk", hash_header),
+            ("tools/component.cc", slash_header),
+            ("tools/component.cxx", slash_header),
+            ("tools/component.hh", slash_header),
+            ("tools/component.hxx", slash_header),
+            ("tools/component.inl", slash_header),
+            ("firmware/boards/example/board.dts", block_header),
+            ("firmware/boards/example/board.dtsi", slash_header),
+            ("firmware/boards/example/fragment.overlay", block_header),
+            ("firmware/src/start.S", block_header),
+            ("firmware/src/asm.s", f"@ {license_line}\n"),
+            ("firmware/boards/example/linker.ld", block_header),
+            ("firmware/boards/example/linker.lds", block_header),
+            ("tools/build/helper.sh", hash_header),
+            ("desktop/CMakeLists.txt", hash_header + "cmake_minimum_required(VERSION 3.16)\n"),
+            ("tests/message/CMakeLists.txt", hash_header),
+            ("firmware/Kconfig", hash_header),
+            ("firmware/Kconfig.example", hash_header),
+            ("firmware/boards/example/board_defconfig", hash_header),
+            ("firmware/boards/example/board.yml", hash_header),
+            ("firmware/boards/example/board.yaml", hash_header),
+            ("firmware/prj.conf", hash_header),
+            ("firmware/board.cmake", hash_header),
+            (".github/workflows/example.yml", hash_header),
             (
-                "desktop/CMakeLists.txt",
-                f"# {license_line}\ncmake_minimum_required(VERSION 3.16)\n",
+                "prototype/index.html",
+                f"<!DOCTYPE html>\n<!-- {license_line} -->\n<html></html>\n",
             ),
-            ("firmware/Kconfig.example", f"# {license_line}\n"),
-            ("firmware/boards/example/board_defconfig", f"# {license_line}\n"),
+            ("prototype/page.htm", f"<!-- {license_line} -->\n<p></p>\n"),
+            (
+                "prototype/diagram.svg",
+                f'<?xml version="1.0"?>\n<!-- {license_line} -->\n<svg/>\n',
+            ),
+            (
+                "desktop/forms/main.ui",
+                f'<?xml version="1.0"?>\n<!-- {license_line} -->\n<ui/>\n',
+            ),
+            ("desktop/resources/app.qrc", f"<!-- {license_line} -->\n<RCC/>\n"),
+            ("desktop/view.xaml", f"<!-- {license_line} -->\n<View/>\n"),
         ]
         for name, text in cases:
             with self.subTest(name=name, text=text):
                 self.assertTrue(declares_project_license(text, Path(name)))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name, text in cases:
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+            self.assertEqual(
+                [path.relative_to(root).as_posix() for path in own_source_files(root)],
+                sorted(name for name, _ in cases),
+            )
 
     def test_rejects_invalid_or_missing_declarations(self):
         cases = [
@@ -337,30 +455,61 @@ class LicenseContractFixtures(unittest.TestCase):
                 "firmware/src/embedded.c",
                 "int value; /* SPDX-License-Identifier: GPL-3.0-or-later */\n",
             ),
+            (
+                "firmware/src/leading_blank.c",
+                "\n/* SPDX-License-Identifier: GPL-3.0-or-later */\n",
+            ),
+            (
+                "firmware/src/unclosed.c",
+                "/*\n * SPDX-License-Identifier: GPL-3.0-or-later\n",
+            ),
+            (
+                "desktop/src/unclosed_doxygen.cpp",
+                "/** SPDX-License-Identifier: GPL-3.0-or-later\n",
+            ),
+            (
+                "prototype/unclosed.html",
+                "<!DOCTYPE html>\n<!-- SPDX-License-Identifier: GPL-3.0-or-later\n",
+            ),
         ]
         for name, text in cases:
             with self.subTest(name=name, text=text):
                 self.assertFalse(declares_project_license(text, Path(name)))
 
     def test_export_fixture_checks_source_types_and_build_dirs(self):
+        license_header = "SPDX-License-Identifier: GPL-3.0-or-later"
+        valid = {
+            "firmware/src/main.c": f"/* {license_header} */\n",
+            "tests/message/src/main.c": f"/* {license_header} */\n",
+            "tools/dev.py": f"# {license_header}\n",
+            "tools/build/helper.py": f"# {license_header}\n",
+            "desktop/src/main.cpp": f"// {license_header}\n",
+            "desktop/builders/helper.cpp": f"// {license_header}\n",
+            ".github/workflows/example.yml": f"# {license_header}\n",
+            "prototype/index.html": f"<!DOCTYPE html>\n<!-- {license_header} -->\n<html/>\n",
+            "prototype/diagram.svg": f'<?xml version="1.0"?>\n<!-- {license_header} -->\n<svg/>\n',
+            "desktop/forms/main.ui": f'<?xml version="1.0"?>\n<!-- {license_header} -->\n<ui/>\n',
+            "desktop/resources/app.qrc": f"<!-- {license_header} -->\n<RCC/>\n",
+            "desktop/src/doxygen.cpp": f"/** {license_header} */\n",
+            "desktop/src/bang.cpp": f"/*! {license_header} */\n",
+        }
+        ignored = {
+            "firmware/build/primary/generated.c": "",
+            "firmware/build-debug/generated.c": "",
+            "desktop/build-debug/generated.cpp": "",
+            "tests/build/generated.c": "",
+            "tests/message/build/generated.c": "",
+            "tools/__pycache__/dev.py": "",
+            "tests/README.md": "# docs\n",
+            "prototype/DESIGN_SPEC.md": "# docs\n",
+            "tools/values.json": "{}\n",
+            "desktop/third_party/ElaWidgetTools/ElaWidgetTools/Thing.cpp": "",
+            "desktop/assets/icon.png": "",
+            "firmware/assets/font.ttf": "",
+            "tools/.gitkeep": "",
+        }
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            valid = {
-                "firmware/src/main.c": "/* SPDX-License-Identifier: GPL-3.0-or-later */\n",
-                "tests/message/src/main.c": "/* SPDX-License-Identifier: GPL-3.0-or-later */\n",
-                "tools/dev.py": "# SPDX-License-Identifier: GPL-3.0-or-later\n",
-                "tools/build/helper.py": "# SPDX-License-Identifier: GPL-3.0-or-later\n",
-                "desktop/src/main.cpp": "// SPDX-License-Identifier: GPL-3.0-or-later\n",
-            }
-            ignored = {
-                "firmware/build/primary/generated.c": "",
-                "firmware/build-debug/generated.c": "",
-                "desktop/build-debug/generated.cpp": "",
-                "tools/__pycache__/dev.py": "",
-                "tests/README.md": "# docs\n",
-                "tools/values.json": "{}\n",
-                "desktop/third_party/ElaWidgetTools/ElaWidgetTools/Thing.cpp": "",
-            }
             for name, text in {**valid, **ignored}.items():
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -374,14 +523,43 @@ class LicenseContractFixtures(unittest.TestCase):
             missing.parent.mkdir(parents=True, exist_ok=True)
             missing.write_text("// no license\n", encoding="utf-8")
             self.assertEqual(license_violations(root), ["firmware/boards/example/new.dtsi"])
-            missing.write_text(
-                "// SPDX-License-Identifier: GPL-3.0-or-later\n", encoding="utf-8"
+            missing.write_text(f"// {license_header}\n", encoding="utf-8")
+            self.assertEqual(license_violations(root), [])
+
+    def test_binary_source_reports_encoding_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bad = root / "firmware/src/bad.c"
+            bad.parent.mkdir(parents=True, exist_ok=True)
+            bad.write_bytes(b"\xff\xfe")
+            self.assertEqual(license_violations(root), ["firmware/src/bad.c (not UTF-8 text)"])
+
+    def test_export_fixture_skips_symlinks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "firmware/src/main.c"
+            source.parent.mkdir(parents=True, exist_ok=True)
+            source.write_text(
+                "/* SPDX-License-Identifier: GPL-3.0-or-later */\n", encoding="utf-8"
+            )
+            link = root / "firmware/src/link.c"
+            try:
+                link.symlink_to(source)
+            except (OSError, NotImplementedError):
+                self.skipTest("symlink creation is not permitted on this host")
+            self.assertEqual(
+                [path.relative_to(root).as_posix() for path in own_source_files(root)],
+                ["firmware/src/main.c"],
+            )
+            link.unlink()
+            link.symlink_to(root / "firmware/src/missing.c")
+            self.assertEqual(
+                [path.relative_to(root).as_posix() for path in own_source_files(root)],
+                ["firmware/src/main.c"],
             )
             self.assertEqual(license_violations(root), [])
 
     def test_git_mode_ignores_untracked_scratch(self):
-        if shutil.which("git") is None:
-            self.skipTest("git is not installed")
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             tracked = {
@@ -389,25 +567,37 @@ class LicenseContractFixtures(unittest.TestCase):
                 "tests/message/src/main.c": "/* SPDX-License-Identifier: GPL-3.0-or-later */\n",
                 "tools/dev.py": "# SPDX-License-Identifier: GPL-3.0-or-later\n",
                 "desktop/src/main.cpp": "// SPDX-License-Identifier: GPL-3.0-or-later\n",
+                "desktop/builders/helper.cpp": "// SPDX-License-Identifier: GPL-3.0-or-later\n",
+                "firmware/build/primary/generated.c": "/* generated, not a contract input */\n",
             }
             for name, text in tracked.items():
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(text, encoding="utf-8")
-            try:
-                _run_git(root, "init", "-q")
-                _run_git(root, "add", "--", *tracked)
-            except (OSError, subprocess.CalledProcessError) as error:
-                self.skipTest(f"git fixture unavailable: {error}")
+            _run_git(root, "init", "-q")
+            _run_git(root, "add", "--", *tracked)
+            expected = sorted(
+                name for name in tracked if not name.startswith("firmware/build/")
+            )
             scratch = root / "tools/local_scratch.py"
             scratch.write_text("# temporary scratch without license\n", encoding="utf-8")
             self.assertEqual(
                 [path.relative_to(root).as_posix() for path in own_source_files(root)],
-                sorted(tracked),
+                expected,
             )
             self.assertEqual(license_violations(root), [])
             _run_git(root, "add", "--", "tools/local_scratch.py")
             self.assertEqual(license_violations(root), ["tools/local_scratch.py"])
+
+    def test_git_command_failures_are_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".git").mkdir()
+            with self.assertRaises(RuntimeError) as caught:
+                own_source_files(root)
+            message = str(caught.exception).lower()
+            self.assertIn("git ls-files failed", message)
+            self.assertTrue("fatal" in message or "not a git repository" in message)
 
 
 if __name__ == "__main__":
