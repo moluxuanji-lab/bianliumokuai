@@ -128,6 +128,8 @@ class CommandsAndEnvironment(unittest.TestCase):
 class WarningsLayoutAndVersion(unittest.TestCase):
     def test_every_tool_warning_format_is_detected(self):
         reported = [
+            "WARNING: missing dependency",
+            "Warning: deprecated property",
             "warning: attempt to assign the value 'y' to the undefined symbol FOO",
             "C:/src/main.c:42:5: warning: unused variable 'x' [-Wunused-variable]",
             "CMake Warning (dev) at CMakeLists.txt:5 (message):",
@@ -173,9 +175,47 @@ class WarningsLayoutAndVersion(unittest.TestCase):
             with patch.dict(os.environ, {"BIANLIU_READONLY_ROOT": str(base / "project")}):
                 with self.assertRaises(RuntimeError):
                     build_firmware.check_layout(zephyr_base, app=outside_app)
+                with self.assertRaises(RuntimeError):
+                    build_firmware.check_layout(zephyr_base, app=inside_app)
             with self.assertRaises(RuntimeError):
                 build_firmware.check_layout(zephyr_base, app=outside_app,
                                             readonly_root=base / "project")
+
+    def test_build_rejects_escaping_config_before_running_west(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app = root / "firmware"
+            app.mkdir()
+            for name in ("../src", str(root / "outside")):
+                config = {"name": name, "board": "test"}
+                with self.subTest(name=name), patch.object(build_firmware, "APP", app), \
+                        patch.object(build_firmware, "load_workbench_config", return_value=config), \
+                        patch.object(build_firmware, "west_executable", return_value="west"), \
+                        patch.object(build_firmware, "run") as run:
+                    with self.assertRaises(RuntimeError):
+                        build_firmware.build_firmware(root / "zephyr", root / "sdk")
+                    run.assert_not_called()
+
+    def test_redirected_firmware_outputs_are_rejected_before_west(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            workspace = root / "ws"
+            (workspace / ".west").mkdir(parents=True)
+            for name in ("build", "build/primary", "build/workbench-cache"):
+                app = root / name.replace("/", "-") / "firmware"
+                link = app / name
+                link.parent.mkdir(parents=True)
+                if os.name == "nt":
+                    import _winapi
+                    _winapi.CreateJunction(str(workspace), str(link))
+                else:
+                    link.symlink_to(workspace, target_is_directory=True)
+                with self.subTest(name=name), patch.object(build_firmware, "APP", app), \
+                        patch.object(build_firmware, "west_executable", return_value="west"), \
+                        patch.object(build_firmware, "run") as run:
+                    with self.assertRaisesRegex(RuntimeError, "redirected path"):
+                        build_firmware.build_firmware(workspace / "zephyr", root / "sdk")
+                    run.assert_not_called()
 
 
 if __name__ == "__main__":

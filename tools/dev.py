@@ -8,11 +8,17 @@ import shutil
 import subprocess
 import sys
 
+if __package__:
+    from .build_firmware import check_layout, checked_project_path
+else:
+    from build_firmware import check_layout, checked_project_path
+
 
 ROOT = Path(__file__).resolve().parents[1]
 FIRMWARE = ROOT / "firmware"
 DESKTOP = ROOT / "desktop"
 BUILD = ROOT / "build"
+IS_WINDOWS = os.name == "nt"
 # Machine-specific tool paths belong in this untracked file, never in the repository.
 LOCAL_TOOLS = ROOT / ".bianliu.local.json"
 EXPECTED_ZEPHYR = "4.5.1"
@@ -143,10 +149,8 @@ def run(command, env=None, cwd=ROOT):
 
 
 def firmware_env(tools):
-    env = os.environ.copy()
+    env = zephyr_process_env()
     env.update(
-        PYTHONDONTWRITEBYTECODE="1",
-        GIT_OPTIONAL_LOCKS="0",
         ZEPHYR_BASE=Path(tools["zephyrBase"]).as_posix(),
         ZEPHYR_SDK_INSTALL_DIR=Path(tools["sdk"]).as_posix(),
         ZEPHYR_TOOLCHAIN_VARIANT="zephyr",
@@ -172,17 +176,21 @@ def run_with_west(tools, west_arguments):
     On Windows west normally comes from the optional environment script; the
     execution-policy override applies to this one powershell.exe process only.
     """
-    command = ["west", *west_arguments]
-    if os.name == "nt" and tools.get("envScript"):
+    env = firmware_env(tools)
+    if IS_WINDOWS and tools.get("envScript"):
         code = f". {powershell_quote(tools['envScript'])} | Out-Null; "
-        code += subprocess.list2cmdline(command)
+        # The activation script may select its own SDK. Restore the validated choices.
+        for key in ("ZEPHYR_BASE", "ZEPHYR_SDK_INSTALL_DIR", "ZEPHYR_TOOLCHAIN_VARIANT",
+                    "PYTHONDONTWRITEBYTECODE", "GIT_OPTIONAL_LOCKS"):
+            code += f"$env:{key}={powershell_quote(env[key])}; "
+        code += "west " + " ".join(powershell_quote(arg) for arg in west_arguments)
         return run(
             ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", code],
-            env=zephyr_process_env(),
+            env=env,
         )
     if not shutil.which("west"):
         sys.exit("Missing west on PATH; set BIANLIU_ENV_SCRIPT or install west")
-    return run(command, env=firmware_env(tools))
+    return run(["west", *west_arguments], env=env)
 
 
 def check_zephyr_version(tools):
@@ -198,7 +206,7 @@ def build_firmware(tools):
     check_zephyr_version(tools)
     need(tools, "sdk")
     script = Path(__file__).with_name("build_firmware.py")
-    if os.name == "nt" and tools.get("envScript"):
+    if IS_WINDOWS and tools.get("envScript"):
         code = (
             f". {powershell_quote(tools['envScript'])} | Out-Null; "
             f"& {powershell_quote(sys.executable)} -B {powershell_quote(script)} "
@@ -240,7 +248,11 @@ def verify_twister_report(path, expected_suites=FIRMWARE_TEST_SCENARIOS):
         if suite.get("status") != "passed":
             problems.append(f"{suite.get('name')}: suite {suite.get('status')} "
                             f"({suite.get('reason')})")
-        for case in suite.get("testcases") or []:
+        cases = suite.get("testcases")
+        if not cases:
+            problems.append(f"{suite.get('name')}: no test case reported")
+            continue
+        for case in cases:
             if case.get("status") == "passed":
                 executed += 1
             else:
@@ -257,14 +269,21 @@ def test_firmware(tools):
     """Build and run every Zephyr module test with twister under QEMU."""
     check_zephyr_version(tools)
     need(tools, "sdk")
+    outdir = ROOT / "build" / "twister-out"
+    try:
+        check_layout(tools["zephyrBase"], app=ROOT,
+                     outputs=(outdir, ROOT / "build" / "test-cache"))
+    except RuntimeError as exc:
+        sys.exit(str(exc))
     arguments = ["twister"]
     for suite in FIRMWARE_TEST_SUITES:
         arguments += ["-T", suite]
     # Short junction-linked build paths keep Windows below the MAX_PATH limit.
     arguments += [
-        "-p", FIRMWARE_TEST_PLATFORM, "--outdir", "build/twister-out", "--short-build-path",
+        "-p", FIRMWARE_TEST_PLATFORM, "--outdir", outdir.relative_to(ROOT).as_posix(),
+        "--short-build-path",
     ]
-    if os.name == "nt":
+    if IS_WINDOWS:
         # twister's Windows handler reads the QEMU console one byte at a time from a
         # thread that competes with its own polling loop, so about 5 KiB of ztest output
         # takes over a minute to arrive although the suite itself runs in seconds. One
@@ -273,7 +292,7 @@ def test_firmware(tools):
             "--jobs", "1", "--timeout-multiplier", str(WINDOWS_TEST_TIMEOUT_MULTIPLIER),
         ]
     run_with_west(tools, arguments)
-    verify_twister_report(ROOT / "build" / "twister-out" / "twister.json")
+    verify_twister_report(outdir / "twister.json")
     return 0
 
 
@@ -312,7 +331,7 @@ def build_desktop(tools, profile, jobs):
 
 def test_desktop(tools, profile):
     need(tools, "cmake")
-    ctest = Path(tools["cmake"]).with_name("ctest.exe" if os.name == "nt" else "ctest")
+    ctest = Path(tools["cmake"]).with_name("ctest.exe" if IS_WINDOWS else "ctest")
     executable = str(ctest) if ctest.exists() else (shutil.which("ctest") or "ctest")
     env = desktop_env(tools)
     env["QT_QPA_PLATFORM"] = "offscreen"
@@ -326,33 +345,18 @@ def test_desktop(tools, profile):
     )
 
 
-def is_redirected(path):
-    path = Path(path)
-    if path.is_symlink():
-        return True
-    isjunction = getattr(os.path, "isjunction", None)
-    return bool(isjunction and isjunction(path))
+def check_clean_path(path, root):
+    try:
+        checked_project_path(path, root)
+    except RuntimeError as exc:
+        sys.exit(str(exc))
 
 
 def safe_remove(path, root=ROOT):
     path = Path(path)
-    root = Path(root).resolve()
+    check_clean_path(path, root)
     if not path.exists():
         return False
-    resolved = path.resolve()
-    try:
-        relative = resolved.relative_to(root)
-    except ValueError:
-        sys.exit(f"Refusing to remove a path outside the project: {path}")
-    if relative == Path("."):
-        sys.exit(f"Refusing to remove the project root: {path}")
-    current = root
-    for part in relative.parts:
-        current = current / part
-        if is_redirected(current):
-            sys.exit(f"Refusing to remove a redirected path: {current}")
-    if is_redirected(path):
-        sys.exit(f"Refusing to remove a redirected path: {path}")
     if path.is_dir():
         shutil.rmtree(path)
     else:
@@ -364,6 +368,7 @@ def clean_firmware(firmware_dir=FIRMWARE, build_dir=BUILD, root=ROOT):
     removed = []
     firmware_dir = Path(firmware_dir)
     build_dir = Path(build_dir)
+    check_clean_path(build_dir, root)
     for path in (firmware_dir / "build", build_dir / "firmware", build_dir / "cache"):
         if safe_remove(path, root):
             removed.append(path.resolve().relative_to(Path(root).resolve()).as_posix())
@@ -414,8 +419,17 @@ def main():
         parser.error("--jobs must be between 1 and 32")
     profile = args.profile or "Debug"
     jobs = args.jobs if args.jobs is not None else 4
-    tools = find_tools()
     action = args.action
+    if action == "test":
+        return run_tests()
+    if action == "firmware-clean":
+        print("Clean firmware:", clean_firmware())
+        return 0
+    if action == "desktop-clean":
+        print(f"Clean desktop ({profile}):", clean_desktop(profile))
+        return 0
+
+    tools = find_tools()
     if action == "doctor":
         print(json.dumps(tools, ensure_ascii=False, indent=2))
         return 0
@@ -429,9 +443,6 @@ def main():
     if action == "firmware-rebuild":
         print("Clean firmware:", clean_firmware())
         return build_firmware(tools)
-    if action == "firmware-clean":
-        print("Clean firmware:", clean_firmware())
-        return 0
     if action == "test-firmware":
         return test_firmware(tools)
     if action == "desktop":
@@ -439,13 +450,8 @@ def main():
     if action == "desktop-rebuild":
         print(f"Clean desktop ({profile}):", clean_desktop(profile))
         return build_desktop(tools, profile, jobs)
-    if action == "desktop-clean":
-        print(f"Clean desktop ({profile}):", clean_desktop(profile))
-        return 0
     if action == "desktop-test":
         return test_desktop(tools, profile)
-    if action == "test":
-        return run_tests()
     return 0
 
 

@@ -12,7 +12,10 @@ import sys
 import threading
 import time
 
-import release
+if __package__:
+    from . import release
+else:
+    import release
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,7 +27,7 @@ EXPECTED_ZEPHYR = "4.5.1"
 # "file:line:column: warning:", dtc prints "Warning (check_name): ..." and CMake
 # prints "CMake Warning at ..." or "CMake Deprecation Warning at ...".
 WARNING_PATTERN = re.compile(
-    r"\bwarning:|CMake\s+(?:Deprecation\s+)?Warning|(?<![\w-])Warning\s*\(")
+    r"\b(?i:warning):|CMake\s+(?:Deprecation\s+)?Warning|(?<![\w-])Warning\s*\(")
 
 
 def load_workbench_config(app=APP):
@@ -93,16 +96,39 @@ def find_warnings(output):
     return [line for line in output.splitlines() if WARNING_PATTERN.search(line)]
 
 
-def check_layout(zephyr_base, app=APP, readonly_root=None):
-    """Refuse a layout that puts the application, its build tree or Zephyr itself
-    inside the protected area: BIANLIU_READONLY_ROOT if given, otherwise the west
-    workspace that owns zephyr_base, otherwise zephyr_base itself."""
+def checked_project_path(path, root):
+    """Check original components before resolving links, including links back into root."""
+    path = Path(path).absolute()
+    root = Path(root).absolute()
+    if not path.is_relative_to(root) or path == root:
+        raise RuntimeError(f"Expected a path below {root}: {path}")
+    relative = path.relative_to(root)
+    current = root
+    for part in relative.parts:
+        current /= part
+        if part == ".." or current.is_symlink() or (
+                hasattr(os.path, "isjunction") and os.path.isjunction(current)):
+            raise RuntimeError(f"Refusing redirected path: {current}")
+    resolved = path.resolve()
+    if resolved != root.resolve() / relative:
+        raise RuntimeError(f"Unexpected resolved path: {path} -> {resolved}")
+    return resolved
+
+
+def check_layout(zephyr_base, app=APP, readonly_root=None, outputs=()):
+    """Keep the application and its outputs outside all protected workspaces."""
     zephyr_base = Path(zephyr_base).resolve()
     app = Path(app).resolve()
     root = readonly_root or os.environ.get("BIANLIU_READONLY_ROOT")
-    protected = Path(root).resolve() if root else (west_workspace(zephyr_base) or zephyr_base)
-    if app.is_relative_to(protected) or zephyr_base.is_relative_to(app):
+    protected = [west_workspace(zephyr_base) or zephyr_base]
+    if root:
+        protected.append(Path(root).resolve())
+    if zephyr_base.is_relative_to(app) or any(app.is_relative_to(p) for p in protected):
         raise RuntimeError("Application/build must be outside the read-only Zephyr workspace")
+    for output in outputs:
+        target = checked_project_path(output, app)
+        if any(target.is_relative_to(p) or p.is_relative_to(target) for p in protected):
+            raise RuntimeError(f"Build output overlaps a read-only workspace: {target}")
 
 
 def cached_board(build_dir):
@@ -199,8 +225,11 @@ def app_version():
 
 
 def build_firmware(zephyr_base, sdk):
-    config = load_workbench_config()
+    config = load_workbench_config(APP)
+    if Path(config["name"]).name != config["name"] or config["name"] == "..":
+        raise RuntimeError(f"Invalid Workbench build configuration name: {config['name']}")
     build_dir = APP / "build" / config["name"]
+    check_layout(zephyr_base, app=APP, outputs=(build_dir, APP / "build" / "workbench-cache"))
     cache = build_dir / "CMakeCache.txt"
     configure = not cache.is_file()
     pristine = "never"
@@ -245,7 +274,6 @@ def main():
     parser.add_argument("--zephyr-base", type=Path, required=True)
     parser.add_argument("--sdk", type=Path, required=True)
     args = parser.parse_args()
-    check_layout(args.zephyr_base)
     if (args.zephyr_base / "VERSION").read_text(encoding="utf-8").splitlines()[:3] != [
         "VERSION_MAJOR = 4", "VERSION_MINOR = 5", "PATCHLEVEL = 1",
     ]:

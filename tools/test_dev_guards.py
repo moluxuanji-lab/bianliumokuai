@@ -15,6 +15,14 @@ if str(HERE) not in sys.path:
 import dev
 
 
+def link_directory(target, link):
+    if os.name == "nt":
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
 class ToolDiscovery(unittest.TestCase):
     def test_first_path_override_and_invalid_override(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -45,7 +53,7 @@ class ToolDiscovery(unittest.TestCase):
             (sdk / "gnu/arm-zephyr-eabi/bin").mkdir(parents=True)
             env = {"BIANLIU_ZEPHYR_BASE": str(zephyr), "BIANLIU_SDK_ROOT": str(sdk)}
             with patch.dict(os.environ, env, clear=True):
-                tools = dev.find_tools()
+                tools = dev.find_tools({})
             self.assertEqual(tools["zephyrBase"], str(zephyr.resolve()))
             self.assertEqual(tools["sdk"], str(sdk.resolve()))
             self.assertEqual(tools["zephyrVersion"], "4.5.1")
@@ -63,6 +71,24 @@ class ToolDiscovery(unittest.TestCase):
 
 
 class CleanupGuards(unittest.TestCase):
+    def test_clean_rejects_build_link_back_to_project(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            firmware = root / "firmware"
+            firmware.mkdir()
+            sentinel = firmware / "source.c"
+            sentinel.write_text("keep", encoding="utf-8")
+            build = root / "build"
+            link_directory(root, build)
+            with patch.object(dev.shutil, "rmtree") as remove, patch.object(Path, "rmdir"):
+                with self.assertRaises(SystemExit):
+                    dev.clean_firmware(firmware, build, root)
+                remove.assert_not_called()
+                with self.assertRaises(SystemExit):
+                    dev.safe_remove(build / "firmware", root)
+                remove.assert_not_called()
+            self.assertTrue(sentinel.is_file())
+
     def test_safe_remove_scope(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "project"
@@ -210,6 +236,18 @@ class LocalToolsAndEntryPoints(unittest.TestCase):
             with patch.object(dev, "LOCAL_TOOLS", Path(tmp) / "absent.json"):
                 self.assertEqual(dev.load_local_tools(), {})
 
+    def test_offline_test_and_clean_ignore_broken_local_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            broken = Path(tmp) / ".bianliu.local.json"
+            broken.write_text("{", encoding="utf-8")
+            for action, handler in (("test", "run_tests"), ("firmware-clean", "clean_firmware"),
+                                    ("desktop-clean", "clean_desktop")):
+                with self.subTest(action=action), patch.object(dev, "LOCAL_TOOLS", broken), \
+                        patch.object(sys, "argv", ["dev.py", action]), patch("sys.stdout"), \
+                        patch.object(dev, handler, return_value=0) as run:
+                    self.assertEqual(dev.main(), 0)
+                    run.assert_called_once()
+
     def test_no_machine_specific_path_is_compiled_into_the_tools(self):
         source = "".join(
             (HERE / name).read_text(encoding="utf-8") for name in ("dev.py", "build_firmware.py")
@@ -223,7 +261,7 @@ class LocalToolsAndEntryPoints(unittest.TestCase):
             "twister", "-T", "tests/message", "-T", "tests/router",
             "-p", "qemu_x86", "--outdir", "build/twister-out", "--short-build-path",
         ]
-        with patch.object(dev.os, "name", "posix"), patch.object(dev, "run_with_west",
+        with patch.object(dev, "IS_WINDOWS", False), patch.object(dev, "run_with_west",
                                                                 return_value=0) as run_west, \
                 patch.object(dev, "verify_twister_report") as verify:
             self.assertEqual(dev.test_firmware(tools), 0)
@@ -233,13 +271,34 @@ class LocalToolsAndEntryPoints(unittest.TestCase):
 
         # The Windows console drain is slow, so only there are the suites run one at a
         # time with a widened timeout.
-        with patch.object(dev.os, "name", "nt"), patch.object(dev, "run_with_west",
+        with patch.object(dev, "IS_WINDOWS", True), patch.object(dev, "run_with_west",
                                                               return_value=0) as run_west, \
                 patch.object(dev, "verify_twister_report"):
             self.assertEqual(dev.test_firmware(tools), 0)
         self.assertEqual(run_west.call_args.args[1], arguments + [
             "--jobs", "1", "--timeout-multiplier", str(dev.WINDOWS_TEST_TIMEOUT_MULTIPLIER),
         ])
+
+    def test_twister_refuses_redirected_or_protected_output_before_launch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ws = root / "ws"
+            (ws / ".west").mkdir(parents=True)
+            tools = {"zephyrBase": str(ws / "zephyr"), "sdk": str(root / "sdk"),
+                     "zephyrVersion": dev.EXPECTED_ZEPHYR}
+            project = root / "project"
+            project.mkdir()
+            link_directory(ws, project / "build")
+            for checkout, protected in ((project, root / "other"), (ws / "project", root / "other"),
+                                        (root / "local", root / "local/build/twister-out")):
+                with self.subTest(checkout=checkout), patch.object(dev, "ROOT", checkout), \
+                        patch.dict(os.environ, {"BIANLIU_READONLY_ROOT": str(protected)}), \
+                        patch.object(dev, "run_with_west") as west, \
+                        patch.object(dev, "verify_twister_report") as verify:
+                    with self.assertRaises(SystemExit):
+                        dev.test_firmware(tools)
+                    west.assert_not_called()
+                    verify.assert_not_called()
 
     @staticmethod
     def write_twister_report(path, suites):
@@ -300,6 +359,20 @@ class LocalToolsAndEntryPoints(unittest.TestCase):
             })
             self.assertIsNone(dev.verify_twister_report(report))
 
+    def test_one_passing_suite_cannot_hide_an_empty_suite(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "twister.json"
+            for fields in ({"testcases": []}, {}):
+                suites = [
+                    {"name": "bianliu_comm.message", "status": "passed",
+                     "testcases": [{"identifier": "test_one", "status": "passed"}]},
+                    {"name": "bianliu_comm.router", "status": "passed", **fields},
+                ]
+                path.write_text(json.dumps({"testsuites": suites}), encoding="utf-8")
+                with self.subTest(fields=fields), self.assertRaisesRegex(
+                        SystemExit, "bianliu_comm.router: no test case"):
+                    dev.verify_twister_report(path)
+
     def test_firmware_tests_refuse_an_unexpected_zephyr(self):
         tools = {"zephyrBase": "C:/zephyr", "sdk": "C:/sdk", "zephyrVersion": "4.4.0"}
         with self.assertRaises(SystemExit):
@@ -307,19 +380,39 @@ class LocalToolsAndEntryPoints(unittest.TestCase):
 
     def test_west_runs_with_a_process_scoped_execution_policy(self):
         tools = {"envScript": "C:/env script/env.ps1", "zephyrBase": "C:/zephyr", "sdk": "C:/sdk"}
-        with patch.object(dev.os, "name", "nt"), patch.object(dev, "run", return_value=0) as run:
+        with patch.object(dev, "IS_WINDOWS", True), patch.object(dev, "run", return_value=0) as run:
             self.assertEqual(dev.run_with_west(tools, ["twister", "-T", "tests/router"]), 0)
         command = run.call_args.args[0]
         self.assertEqual(command[:5], ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
                                        "-Command"])
-        self.assertTrue(command[5].startswith(". 'C:/env script/env.ps1' | Out-Null; west twister"))
+        self.assertTrue(command[5].startswith(". 'C:/env script/env.ps1' | Out-Null; "))
+        self.assertIn("$env:ZEPHYR_BASE='C:/zephyr'", command[5])
+        self.assertIn("$env:ZEPHYR_SDK_INSTALL_DIR='C:/sdk'", command[5])
+        self.assertIn("$env:ZEPHYR_TOOLCHAIN_VARIANT='zephyr'", command[5])
+        self.assertTrue(command[5].endswith("west 'twister' '-T' 'tests/router'"))
         env = run.call_args.kwargs["env"]
         self.assertEqual(env["PYTHONDONTWRITEBYTECODE"], "1")
         self.assertEqual(env["GIT_OPTIONAL_LOCKS"], "0")
 
+    @unittest.skipUnless(os.name == "nt", "requires Windows PowerShell")
+    def test_west_sees_selected_tools_after_script_overrides(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "site setup.ps1"
+            script.write_text(
+                "$env:ZEPHYR_BASE='wrong'\n$env:ZEPHYR_SDK_INSTALL_DIR='wrong'\n"
+                "$env:ZEPHYR_TOOLCHAIN_VARIANT='host'\n"
+                "function west {\n"
+                "  if ($env:ZEPHYR_BASE -ne \"C:/dev's base\" -or "
+                "$env:ZEPHYR_SDK_INSTALL_DIR -ne 'C:/chosen sdk' -or "
+                "$env:ZEPHYR_TOOLCHAIN_VARIANT -ne 'zephyr') { exit 42 }\n"
+                "}\n", encoding="utf-8")
+            tools = {"envScript": str(script), "zephyrBase": "C:/dev's base",
+                     "sdk": "C:/chosen sdk"}
+            self.assertEqual(dev.run_with_west(tools, ["twister"]), 0)
+
     def test_west_is_required_without_an_environment_script(self):
         tools = {"zephyrBase": "C:/zephyr", "sdk": "C:/sdk"}
-        with patch.object(dev.os, "name", "posix"), \
+        with patch.object(dev, "IS_WINDOWS", False), \
                 patch.object(dev.shutil, "which", return_value=None):
             with self.assertRaises(SystemExit):
                 dev.run_with_west(tools, ["twister"])
