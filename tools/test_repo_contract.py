@@ -75,6 +75,13 @@ class RepositoryContract(unittest.TestCase):
         self.assertEqual(wrong, [])
         self.assertIn("GPL-3.0-or-later", self.read("README.md"))
 
+    def test_firmware_cache_comment_matches_the_build_script(self):
+        comment = self.read("firmware/CMakeLists.txt")
+        self.assertIn("does not pass", comment)
+        self.assertNotIn("-DUSER_CACHE_DIR.\n", comment)
+        build_script = self.read("tools/build_firmware.py")
+        self.assertNotIn("USER_CACHE_DIR", build_script)
+
     def test_feature_design_docs_exist_per_feature(self):
         expected = {
             "message.md", "router.md", "ethernet-can3.md", "usb-cdc-acm.md", "can.md",
