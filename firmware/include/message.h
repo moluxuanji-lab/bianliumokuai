@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 #ifndef BIANLIU_COMM_MESSAGE_H_
 #define BIANLIU_COMM_MESSAGE_H_
 

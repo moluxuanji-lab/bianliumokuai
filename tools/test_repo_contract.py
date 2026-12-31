@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Check repository configuration contracts without building or touching hardware."""
 import json
 from pathlib import Path
@@ -6,11 +6,24 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
+PROJECT_LICENSE = "SPDX-License-Identifier: GPL-3.0-or-later"
 
 
 class RepositoryContract(unittest.TestCase):
     def read(self, relative):
         return (ROOT / relative).read_text(encoding="utf-8")
+
+    def own_source_files(self):
+        """Tracked-style first-party sources under the fixed layout, ignoring build output."""
+        suffixes = {".c", ".h", ".py", ".dts", ".yml", ".yaml", ".conf", ".cmake"}
+        for base in ("firmware", "tests", "tools"):
+            for path in sorted((ROOT / base).rglob("*")):
+                relative = path.relative_to(ROOT)
+                if not path.is_file() or "build" in relative.parts:
+                    continue
+                if (path.suffix in suffixes or path.name == "CMakeLists.txt"
+                        or path.name.startswith("Kconfig") or path.name.endswith("_defconfig")):
+                    yield path
 
     def test_extension_recommendations(self):
         recommendations = json.loads(self.read(".vscode/extensions.json"))["recommendations"]
@@ -51,6 +64,16 @@ class RepositoryContract(unittest.TestCase):
         self.assertIn("https://gitee.com/", mirror)
         self.assertIn("push --dry-run", mirror)
         self.assertIn("tags: ['**']", mirror)
+
+    def test_own_sources_declare_the_project_license(self):
+        files = list(self.own_source_files())
+        self.assertGreater(len(files), 20)
+        wrong = [
+            path.relative_to(ROOT).as_posix() for path in files
+            if PROJECT_LICENSE not in path.read_text(encoding="utf-8").splitlines()[0]
+        ]
+        self.assertEqual(wrong, [])
+        self.assertIn("GPL-3.0-or-later", self.read("README.md"))
 
     def test_feature_design_docs_exist_per_feature(self):
         expected = {

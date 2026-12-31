@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Offline tests for tools/dev.py guards and tool discovery; never build or touch real outputs."""
 import os
 from pathlib import Path

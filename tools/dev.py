@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Discover tools, build or clean firmware and desktop targets, and run repository checks."""
 import argparse
 import json

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Offline tests for tools/build_firmware.py Workbench-compatible build parameters."""
 import json
 import os
