@@ -43,7 +43,7 @@ jobs:
       - name: Install build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake ninja-build wget xz-utils
+          sudo apt-get install -y --no-install-recommends cmake ninja-build wget xz-utils device-tree-compiler
       - name: Initialize Zephyr 4.5.1 workspace
         run: |
           python -m pip install west
@@ -53,6 +53,21 @@ jobs:
           # Zephyr's export extension imports jsonschema at load time.
           python -m pip install -r "$(west config manifest.path)/scripts/requirements.txt"
           west zephyr-export
+      - name: Run message and six-port router Ztests
+        shell: bash
+        env:
+          ZEPHYR_TOOLCHAIN_VARIANT: host
+        run: |
+          cd "$RUNNER_TEMP/zephyr_ws"
+          for module in message router; do
+            echo "::group::Ztest $module"
+            build_dir="$GITHUB_WORKSPACE/build/ztest/$module"
+            west build -b native_sim/native/64 -d "$build_dir" "$GITHUB_WORKSPACE/tests/$module"
+            timeout 60s "$build_dir/zephyr/zephyr.exe" 2>&1 | tee "$build_dir/ztest.log"
+            grep -q 'PASS - test_' "$build_dir/ztest.log"
+            grep -q 'PROJECT EXECUTION SUCCESSFUL' "$build_dir/ztest.log"
+            echo "::endgroup::"
+          done
       - name: Install Zephyr SDK 1.0.1
         run: |
           sdk_archive="zephyr-sdk-1.0.1_linux-x86_64_minimal.tar.xz"
@@ -67,6 +82,14 @@ jobs:
           export BIANLIU_ZEPHYR_BASE="$zephyr_base"
           export BIANLIU_SDK_ROOT="$RUNNER_TEMP/zephyr-sdk-1.0.1"
           python -B tools/dev.py firmware
+      - name: Check firmware cache and stack diagnostics
+        shell: bash
+        run: |
+          build_dir="firmware/build/primary"
+          grep -Fx "USER_CACHE_DIR:PATH=$GITHUB_WORKSPACE/firmware/build/workbench-cache" "$build_dir/CMakeCache.txt"
+          for option in ARM_MPU HW_STACK_PROTECTION KERNEL_THREAD_SHELL_STACKS; do
+            grep -Fx "CONFIG_${option}=y" "$build_dir/zephyr/.config"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: firmware-build

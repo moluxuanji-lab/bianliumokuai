@@ -5,9 +5,7 @@
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/ztest.h>
 #include <router.h>
-
-void comm_router_test_reset(bool run);
-void comm_router_test_resume(void);
+#include <router_test.h>
 
 /* Independent expected bytes, calculated with Python binascii.crc_hqx(seed=0xffff). */
 static const uint8_t golden[] = {
@@ -37,7 +35,13 @@ static void assert_message(const struct comm_message *actual,
 static void *router_setup(void)
 {
 	struct comm_router_snapshot snapshot;
+	static const struct comm_message valid = {.id = COMM_FIRST_BUSINESS_ID};
 
+	/* Only suite setup runs before the one-time initialization. */
+	zassert_equal(comm_router_submit(COMM_PORT_ETH, NULL), -EINVAL);
+	zassert_equal(comm_router_submit_wire(COMM_PORT_ETH, NULL, sizeof(golden)), -EINVAL);
+	zassert_equal(comm_router_submit(COMM_PORT_ETH, &valid), -EACCES);
+	zassert_equal(comm_router_submit_wire(COMM_PORT_ETH, golden, sizeof(golden)), -EACCES);
 	zassert_ok(comm_router_init());
 	zassert_equal(comm_router_init(), -EALREADY);
 	zassert_ok(comm_router_get_snapshot(&snapshot));
@@ -292,6 +296,45 @@ ZTEST(router, test_reserved_ids_are_not_forwarded_or_counted_as_business)
 	}
 }
 
+static void assert_null_submissions(void)
+{
+	struct comm_router_snapshot snapshot;
+	const struct comm_port_stats *stats = &snapshot.ports[COMM_PORT_ETH].stats;
+
+	zassert_equal(comm_router_submit(COMM_PORT_ETH, NULL), -EINVAL);
+	zassert_equal(comm_router_submit_wire(COMM_PORT_ETH, NULL, 0U), -EINVAL);
+	zassert_equal(comm_router_submit_wire(COMM_PORT_ETH, NULL, sizeof(golden)), -EINVAL);
+	zassert_ok(comm_router_get_snapshot(&snapshot));
+	zassert_equal(snapshot.ingress_pending, 0U);
+	zassert_equal(stats->rx_messages, 0U);
+	zassert_equal(stats->rx_dropped, 0U);
+	zassert_equal(stats->validation_errors, 0U);
+}
+
+ZTEST(router, test_null_submissions_ignore_port_state_and_do_not_count)
+{
+	assert_null_submissions();
+	zassert_ok(comm_router_set_ready(COMM_PORT_ETH, false));
+	assert_null_submissions();
+	zassert_ok(comm_router_set_ready(COMM_PORT_ETH, true));
+	zassert_ok(comm_router_set_enabled(COMM_PORT_ETH, false));
+	assert_null_submissions();
+}
+
+ZTEST(router, test_short_wire_is_counted_only_on_available_source)
+{
+	struct comm_router_snapshot snapshot;
+
+	zassert_ok(comm_router_set_ready(COMM_PORT_ETH, false));
+	zassert_equal(comm_router_submit_wire(COMM_PORT_ETH, golden, 1U), -ENETDOWN);
+	zassert_ok(comm_router_set_ready(COMM_PORT_ETH, true));
+	zassert_equal(comm_router_submit_wire(COMM_PORT_ETH, golden, 1U), -EMSGSIZE);
+	zassert_ok(comm_router_get_snapshot(&snapshot));
+	zassert_equal(snapshot.ports[COMM_PORT_ETH].stats.validation_errors, 1U);
+	zassert_equal(snapshot.ports[COMM_PORT_ETH].stats.rx_dropped, 1U);
+	zassert_equal(snapshot.ingress_pending, 0U);
+}
+
 ZTEST(router, test_public_argument_validation)
 {
 	struct comm_message message = make_message(0x1234U, 1U);
@@ -299,7 +342,6 @@ ZTEST(router, test_public_argument_validation)
 
 	zassert_equal(comm_router_submit((enum comm_port)-1, &message), -EINVAL);
 	zassert_equal(comm_router_submit(COMM_PORT_COUNT, &message), -EINVAL);
-	zassert_equal(comm_router_submit(COMM_PORT_ETH, NULL), -EINVAL);
 	zassert_equal(comm_router_take_tx(COMM_PORT_ETH, NULL), -EINVAL);
 	zassert_equal(comm_router_set_ready(COMM_PORT_COUNT, true), -EINVAL);
 	zassert_equal(comm_router_set_enabled(COMM_PORT_COUNT, true), -EINVAL);

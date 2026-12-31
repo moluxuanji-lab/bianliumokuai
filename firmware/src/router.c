@@ -134,16 +134,12 @@ int comm_router_submit(enum comm_port source, const struct comm_message *message
 	struct ingress_item item;
 	int err;
 
-	if (!valid_port(source)) {
+	if (!valid_port(source) || message == NULL) {
 		return -EINVAL;
 	}
 	if (!initialized) {
 		return -EACCES;
 	}
-	if (message == NULL) {
-		return -EINVAL;
-	}
-	/* Only NULL is an argument error; other invalid messages are counted per port. */
 	err = comm_message_validate(message);
 	k_spinlock_key_t key = k_spin_lock(&state_lock);
 	struct comm_port_stats *stats = &ports[source].stats;
@@ -184,7 +180,7 @@ int comm_router_submit_wire(enum comm_port source, const uint8_t *wire, size_t l
 	struct comm_message message;
 	int err;
 
-	if (!valid_port(source)) {
+	if (!valid_port(source) || wire == NULL) {
 		return -EINVAL;
 	}
 	if (!initialized) {

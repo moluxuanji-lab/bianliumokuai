@@ -3,10 +3,7 @@ cmake_minimum_required(VERSION 3.20.0)
 
 list(APPEND BOARD_ROOT ${CMAKE_CURRENT_SOURCE_DIR})
 
-# Keep Zephyr's toolchain capability cache inside the project instead of the
-# read-only Zephyr workspace. tools/build_firmware.py does not pass
-# -DUSER_CACHE_DIR, so this default is what every command-line and Workbench
-# build uses.
+# Default to a project-local cache before Zephyr probes the toolchain.
 if(NOT DEFINED USER_CACHE_DIR)
   set(USER_CACHE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/build/workbench-cache" CACHE PATH
       "Zephyr user cache directory")

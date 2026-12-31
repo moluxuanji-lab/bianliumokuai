@@ -7,8 +7,8 @@
 3. 使用应用自带脚本构建，检查控制台输出的内存报告和构建生成的设备树。加载生成的 `zephyr.hex` 到其声明地址；BIN 的装载地址必须是 `0x08000000`。ELF/HEX/BIN 均为无 MCUboot 的开发镜像；烧录会替换原应用。
 4. 板级 runner 提供 J-Link，设备名 `STM32F765VG`，SWD 1000 kHz。可从 J-Link 工具加载 HEX；其他 SWD 探针使用其对应工具加载同一 HEX，不改变板级引脚和时钟配置。
 5. 在复位前打开 J-Link RTT Viewer，接口选 SWD，设备 STM32F765VG，控制块地址自动搜索，查看通道 0。日志和 Shell 共用原生 RTT Shell 后端。不要连接 USART1 或 USB 作为控制台。
-6. 复位后应看到 `Bianliu 0.1.0: ready`。执行 `version`、`status`、`route stats`：六口 enabled=1、ready=0，业务计数为零。
-7. 测量 PC7=低、PD8=低；确认 DSP 侧 VBUS 未被本程序开启。观察 PE10/D6 约 1 Hz 闪烁。初始化失败时预期为 4 Hz，查看 RTT 错误原因。
+6. 正常复位后应看到 `Bianliu 0.1.0: ready`。执行 `version`、`status`、`route stats`，核对六口 enabled=1、ready=0，队列深度 `tx_queue` 和累计入队数 `tx_enqueued` 均为零。执行 `kernel thread stacks`，记录 `comm_router` 的未用栈字节数。
+7. 测量 PC7=低、PD8=低，确认 DSP 侧 VBUS 未被本程序开启。正常启动时 PE10/D6 约 1 Hz 闪烁。其他模块初始化失败且 D6 可用时预期为 4 Hz。D6 初始化失败时应看到 `D6 unavailable`，以 RTT 错误日志为准。
 8. 执行 `route enable usb off`、`route status`、`route enable usb on`，确认只改变管理开关，ready 始终为 0；重启后开关恢复启用。
 9. 从上电至本地状态可查是否 ≤3 s，需要用实板计时；本轮编译不能证明该指标。
 

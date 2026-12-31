@@ -39,7 +39,9 @@ int main(void)
 		LOG_ERR("Router initialization failed");
 		fault = true;
 	}
-	if (fault) {
+	if (!led_ready) {
+		LOG_ERR("Bianliu %s: initialization fault; D6 unavailable", COMM_APP_VERSION);
+	} else if (fault) {
 		LOG_ERR("Bianliu %s: initialization fault; D6 blinks at 4 Hz", COMM_APP_VERSION);
 	} else {
 		LOG_INF("Bianliu %s: ready; physical communication links disabled",

@@ -2600,7 +2600,7 @@ const ShellEngine = {
       for (const p of PORT_ORDER) {
         const s = SimBoard.ports[p].stats;
         out(`${p} rx=${s.rx_messages} rx_bytes=${s.rx_bytes} dispatched=${s.rx_dispatched} rx_drop=${s.rx_dropped} invalid=${s.validation_errors} unsupported=${s.unsupported} ingress_full=${s.ingress_full}`);
-        out(`  queued=${s.tx_enqueued} tx=${s.tx_messages} tx_bytes=${s.tx_bytes} tx_drop=${s.tx_dropped} tx_full=${s.tx_full} tx_error=${s.tx_errors} tx_purged=${s.tx_purged}`);
+        out(`  tx_enqueued=${s.tx_enqueued} tx=${s.tx_messages} tx_bytes=${s.tx_bytes} tx_drop=${s.tx_dropped} tx_full=${s.tx_full} tx_error=${s.tx_errors} tx_purged=${s.tx_purged}`);
       }
       return lines;
     }
