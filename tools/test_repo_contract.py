@@ -2,11 +2,15 @@
 """Check repository configuration contracts without building or touching hardware."""
 import json
 from pathlib import Path
+import sys
 import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT_LICENSE = "SPDX-License-Identifier: GPL-3.0-or-later"
+if str(ROOT / "tools") not in sys.path:
+    sys.path.insert(0, str(ROOT / "tools"))
+import dev
 
 
 class RepositoryContract(unittest.TestCase):
@@ -74,6 +78,18 @@ class RepositoryContract(unittest.TestCase):
         ]
         self.assertEqual(wrong, [])
         self.assertIn("GPL-3.0-or-later", self.read("README.md"))
+
+    def test_zephyr_tests_are_discoverable_and_keep_caches_in_the_project(self):
+        for module in ("message", "router"):
+            self.assertIn("qemu_x86", self.read(f"tests/{module}/tests.yaml"))
+            cmake = self.read(f"tests/{module}/CMakeLists.txt")
+            self.assertIn("USER_CACHE_DIR", cmake)
+            self.assertIn("build/test-cache", cmake)
+        self.assertIn("tools/dev.py test-firmware", self.read("tests/README.md"))
+        # dev.py checks twister's report against these names, so each must be declared.
+        self.assertEqual(len(dev.FIRMWARE_TEST_SCENARIOS), len(dev.FIRMWARE_TEST_SUITES))
+        for suite, scenario in zip(dev.FIRMWARE_TEST_SUITES, dev.FIRMWARE_TEST_SCENARIOS):
+            self.assertIn(f"{scenario}:", self.read(f"{suite}/tests.yaml"))
 
     def test_firmware_cache_comment_matches_the_build_script(self):
         comment = self.read("firmware/CMakeLists.txt")
