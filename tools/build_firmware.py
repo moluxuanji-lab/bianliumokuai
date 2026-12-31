@@ -56,6 +56,23 @@ def west_workspace(zephyr_base):
     return None
 
 
+def resolve_readonly_root(zephyr_base):
+    override = os.environ.get("BIANLIU_READONLY_ROOT")
+    if override is not None:
+        return Path(override).resolve()
+    return Path(zephyr_base).resolve().parents[2]
+
+
+def validate_layout(zephyr_base, app=APP):
+    zephyr_base = Path(zephyr_base).resolve()
+    app = Path(app).resolve()
+    source_workspace = zephyr_base.parents[1]
+    protected_root = resolve_readonly_root(zephyr_base)
+    if (app.is_relative_to(protected_root) or app.is_relative_to(source_workspace)
+            or zephyr_base.is_relative_to(app)):
+        raise RuntimeError("Application/build must be outside the read-only Zephyr workspace")
+
+
 def build_env(zephyr_base, sdk):
     env = os.environ.copy()
     zephyr_root = Path(zephyr_base).resolve()
@@ -220,11 +237,7 @@ def main():
     parser.add_argument("--zephyr-base", type=Path, required=True)
     parser.add_argument("--sdk", type=Path, required=True)
     args = parser.parse_args()
-    source_workspace = args.zephyr_base.resolve().parents[1]
-    readonly_root = Path(os.environ.get("BIANLIU_READONLY_ROOT", "C:/Users/JINGJINGPENG/zephyr_workspace")).resolve()
-    if (APP.is_relative_to(readonly_root) or APP.is_relative_to(source_workspace)
-            or args.zephyr_base.resolve().is_relative_to(APP)):
-        raise RuntimeError("Application/build must be outside the read-only Zephyr workspace")
+    validate_layout(args.zephyr_base)
     if (args.zephyr_base / "VERSION").read_text().splitlines()[:3] != [
         "VERSION_MAJOR = 4", "VERSION_MINOR = 5", "PATCHLEVEL = 1",
     ]:
