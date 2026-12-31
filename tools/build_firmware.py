@@ -126,31 +126,52 @@ def checked_project_path(path, root):
     return resolved
 
 
+def protected_roots(zephyr_base=None):
+    roots = set()
+    home = os.environ.get("USERPROFILE") or os.environ.get("HOME")
+    if home:
+        roots.add((Path(home) / "zephyr_workspace").resolve())
+    if os.environ.get("BIANLIU_READONLY_ROOT"):
+        roots.add(Path(os.environ["BIANLIU_READONLY_ROOT"]).resolve())
+    if zephyr_base:
+        base = Path(zephyr_base).resolve()
+        if len(base.parents) < 2:
+            raise RuntimeError(f"Invalid Zephyr source layout: {base}")
+        roots.update((resolve_readonly_root(base), base.parents[1], west_workspace(base) or base))
+    return roots
+
+
+def check_output_path(path, root, protected):
+    target = checked_project_path(path, root)
+    if any(target.is_relative_to(p) or p.is_relative_to(target) for p in protected):
+        raise RuntimeError(f"Build output overlaps a read-only workspace: {target}")
+
+
 def validate_layout(zephyr_base, app=APP, readonly_root=None, outputs=()):
     """Keep the application and its outputs outside all protected workspaces."""
     zephyr_base = Path(zephyr_base).resolve()
     resolved_app = Path(app).resolve()
-    protected = {resolve_readonly_root(zephyr_base), zephyr_base.parents[1],
-                 west_workspace(zephyr_base) or zephyr_base}
+    protected = protected_roots(zephyr_base)
     if readonly_root:
         protected.add(Path(readonly_root).resolve())
     if zephyr_base.is_relative_to(resolved_app) or any(
             resolved_app.is_relative_to(root) for root in protected):
         raise RuntimeError("Application/build must be outside the read-only Zephyr workspace")
     for output in outputs:
-        target = checked_project_path(output, app)
-        if any(target.is_relative_to(root) or root.is_relative_to(target) for root in protected):
-            raise RuntimeError(f"Build output overlaps a read-only workspace: {target}")
+        check_output_path(output, app, protected)
 
 
-def cached_board(build_dir):
+def cached_settings(build_dir):
     cache = Path(build_dir) / "CMakeCache.txt"
     if not cache.is_file():
-        return ""
+        return {}
+    settings = {}
     for line in cache.read_text(encoding="utf-8", errors="replace").splitlines():
-        if line.startswith("BOARD:STRING="):
-            return line.split("=", 1)[1].strip()
-    return ""
+        key, sep, value = line.partition("=")
+        name = key.partition(":")[0]
+        if sep and name in ("BOARD", "USER_CACHE_DIR", "ZEPHYR_TOOLCHAIN_CAPABILITY_CACHE_DIR"):
+            settings[name] = value.strip()
+    return settings
 
 
 def build_command(config, build_dir, source_dir, configure=True, pristine="never"):
@@ -237,19 +258,31 @@ def app_version():
 
 
 def build_firmware(zephyr_base, sdk):
+    checked_project_path(APP, ROOT)
     config = load_workbench_config(APP)
     if Path(config["name"]).name != config["name"] or config["name"] == "..":
         raise RuntimeError(f"Invalid Workbench build configuration name: {config['name']}")
     build_dir = APP / "build" / config["name"]
-    validate_layout(zephyr_base, app=APP, outputs=(build_dir, APP / "build" / "workbench-cache"))
     cache = build_dir / "CMakeCache.txt"
+    image = build_dir / "zephyr"
+    default_cache = APP / "build" / "workbench-cache"
+    validate_layout(zephyr_base, app=APP, outputs=(build_dir, cache, image, default_cache))
     configure = not cache.is_file()
     pristine = "never"
-    if not configure:
-        existing_board = cached_board(build_dir)
-        if existing_board and existing_board != config["board"]:
-            configure = True
-            pristine = "always"
+    settings = cached_settings(build_dir)
+    if settings.get("BOARD") and settings["BOARD"] != config["board"]:
+        configure = True
+        pristine = "always"
+        settings = {}
+    # CMake keeps explicit cache locations across incremental builds.
+    user_cache = Path(settings.get("USER_CACHE_DIR", default_cache))
+    capability_cache = Path(settings.get("ZEPHYR_TOOLCHAIN_CAPABILITY_CACHE_DIR",
+                                         user_cache / "ToolchainCapabilityDatabase"))
+    protected = protected_roots(zephyr_base)
+    for directory in (user_cache, capability_cache):
+        if not directory.is_absolute():
+            raise RuntimeError(f"Expected absolute CMake cache path: {directory}")
+        check_output_path(directory, APP / "build", protected)
     command = build_command(config, build_dir, APP, configure=configure, pristine=pristine)
     command[0] = west_executable()
     env = build_env(zephyr_base, sdk)
@@ -259,7 +292,6 @@ def build_firmware(zephyr_base, sdk):
         raise RuntimeError(
             f"Build emitted {len(warnings)} warning line(s); inspect the output above. "
             f"First: {warnings[0].strip()}")
-    image = build_dir / "zephyr"
     size_output = run([size_tool_for(sdk), image / "zephyr.elf"], env=env)
     numbers = re.search(r"^\s*(\d+)\s+(\d+)\s+(\d+)\s+\d+\s+[0-9a-f]+\s+", size_output, re.M)
     if numbers is None:

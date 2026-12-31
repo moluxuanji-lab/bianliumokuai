@@ -9,9 +9,9 @@ import subprocess
 import sys
 
 if __package__:
-    from .build_firmware import checked_project_path, validate_layout
+    from .build_firmware import check_output_path, protected_roots, validate_layout
 else:
-    from build_firmware import checked_project_path, validate_layout
+    from build_firmware import check_output_path, protected_roots, validate_layout
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -183,12 +183,22 @@ def run_with_west(tools, west_arguments):
     execution-policy override applies to this one powershell.exe process only.
     """
     env = firmware_env(tools)
+    if IS_WINDOWS:
+        # The SDK's QEMU DLLs may depend on the MinGW runtime. Keep PATH
+        # overrides first and limit these fallbacks to the test process.
+        qemu = Path(tools["sdk"]) / "hosttools" / "qemu"
+        if (qemu / "qemu-system-i386.exe").is_file():
+            extra = [str(qemu)]
+            if tools.get("mingw"):
+                extra.append(tools["mingw"])
+            env["PATH"] = os.pathsep.join([env.get("PATH", ""), *extra])
     if IS_WINDOWS and tools.get("envScript"):
         code = f". {powershell_quote(tools['envScript'])} | Out-Null; "
         # The activation script may select its own SDK. Restore the validated choices.
         for key in ("ZEPHYR_BASE", "ZEPHYR_SDK_INSTALL_DIR", "ZEPHYR_TOOLCHAIN_VARIANT",
                     "PYTHONDONTWRITEBYTECODE", "GIT_OPTIONAL_LOCKS"):
             code += f"$env:{key}={powershell_quote(env[key])}; "
+        code += f"Set-Location -LiteralPath {powershell_quote(ROOT)} -ErrorAction Stop; "
         code += "west " + " ".join(powershell_quote(arg) for arg in west_arguments)
         return run(
             ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", code],
@@ -232,33 +242,58 @@ def build_firmware(tools):
     )
 
 
-def verify_twister_report(path, expected_suites=FIRMWARE_TEST_SCENARIOS):
-    """Exit with a message unless every expected suite ran and all its test cases passed.
-
-    twister exits 0 when it cannot find QEMU: it builds the tests and reports
-    "Test was built only", so a green run alone does not show that anything ran.
-    """
+def read_twister_suites(path, expected_suites):
     try:
         with open(path, encoding="utf-8") as stream:
             report = json.load(stream)
     except (OSError, ValueError) as exc:
         sys.exit(f"Cannot read the twister report {path}: {exc}")
-    suites = report.get("testsuites") or []
-    problems = []
-    names = [suite.get("name") for suite in suites]
-    if sorted(names) != sorted(expected_suites):
-        found = sorted(name for name in names if name)
-        problems.append(f"expected suites {sorted(expected_suites)}, the report has {found}")
-    executed = 0
+    suites = report.get("testsuites") if isinstance(report, dict) else None
+    if not isinstance(suites, list) or not all(isinstance(s, dict) for s in suites):
+        sys.exit(f"Invalid testsuites in {path}")
+    by_name = {}
     for suite in suites:
+        name = suite.get("name")
+        if not isinstance(name, str) or not name or name in by_name:
+            sys.exit(f"Missing or duplicate suite name in {path}: {name!r}")
+        cases = suite.get("testcases")
+        if not isinstance(cases, list) or not cases:
+            sys.exit(f"{name}: no test case reported in {path}")
+        identifiers = set()
+        for case in cases:
+            identifier = case.get("identifier") if isinstance(case, dict) else None
+            if not isinstance(identifier, str) or not identifier.strip() or identifier in identifiers:
+                sys.exit(f"{name}: missing or duplicate identifier in {path}: {identifier!r}")
+            identifiers.add(identifier)
+        by_name[name] = suite
+    if sorted(by_name) != sorted(expected_suites):
+        sys.exit(f"expected suites {sorted(expected_suites)}, {path} has {sorted(by_name)}")
+    return by_name
+
+
+def verify_twister_report(path, expected_suites=FIRMWARE_TEST_SCENARIOS):
+    """Match QEMU results to Twister's plan, including cases that never ran."""
+    suites = read_twister_suites(path, expected_suites)
+    plan = read_twister_suites(Path(path).with_name("testplan.json"), expected_suites)
+    problems = []
+    executed = 0
+    for name, suite in suites.items():
+        expected = plan[name]
+        platform = suite.get("platform")
+        if (platform != expected.get("platform") or not isinstance(platform, str)
+                or platform.partition("/")[0] != FIRMWARE_TEST_PLATFORM):
+            problems.append(f"{name}: unexpected platform {platform!r}")
+        if not expected.get("run_id") or suite.get("run_id") != expected["run_id"]:
+            problems.append(f"{name}: run_id does not match the test plan")
+        planned = {case["identifier"] for case in expected["testcases"]}
+        actual = {case["identifier"] for case in suite["testcases"]}
+        if planned != actual:
+            problems.append(f"{name}: missing {sorted(planned - actual)}, "
+                            f"unexpected {sorted(actual - planned)}")
         if suite.get("status") != "passed":
             problems.append(f"{suite.get('name')}: suite {suite.get('status')} "
                             f"({suite.get('reason')})")
-        cases = suite.get("testcases")
-        if not cases:
-            problems.append(f"{suite.get('name')}: no test case reported")
-            continue
-        for case in cases:
+        for case in suite["testcases"]:
             if case.get("status") == "passed":
                 executed += 1
             else:
@@ -271,14 +306,25 @@ def verify_twister_report(path, expected_suites=FIRMWARE_TEST_SCENARIOS):
         sys.exit("Firmware tests did not all run and pass:\n  " + "\n  ".join(problems))
 
 
+def report_stamp(path):
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        return None
+    return stat.st_ino, stat.st_mtime_ns, stat.st_size
+
+
 def test_firmware(tools):
-    """Build and run every Zephyr module test with twister under QEMU."""
+    """Run the message and router suites with Twister under QEMU."""
     check_zephyr_version(tools)
     need(tools, "sdk")
     outdir = ROOT / "build" / "twister-out"
+    cache = ROOT / "build" / "test-cache"
+    report = outdir / "twister.json"
     try:
         validate_layout(tools["zephyrBase"], app=ROOT,
-                        outputs=(outdir, ROOT / "build" / "test-cache"))
+                        outputs=(outdir, report, outdir / "testplan.json", cache,
+                                 cache / "ToolchainCapabilityDatabase"))
     except RuntimeError as exc:
         sys.exit(str(exc))
     arguments = ["twister"]
@@ -287,7 +333,7 @@ def test_firmware(tools):
     # Short junction-linked build paths keep Windows below the MAX_PATH limit.
     arguments += [
         "-p", FIRMWARE_TEST_PLATFORM, "--outdir", outdir.relative_to(ROOT).as_posix(),
-        "--short-build-path",
+        "--short-build-path", "-x", f"USER_CACHE_DIR:PATH={cache.as_posix()}",
     ]
     if IS_WINDOWS:
         # twister's Windows handler reads the QEMU console one byte at a time from a
@@ -297,8 +343,11 @@ def test_firmware(tools):
         arguments += [
             "--jobs", "1", "--timeout-multiplier", str(WINDOWS_TEST_TIMEOUT_MULTIPLIER),
         ]
+    previous = report_stamp(report)
     run_with_west(tools, arguments)
-    verify_twister_report(outdir / "twister.json")
+    if previous and report_stamp(report) == previous:
+        sys.exit("Twister did not generate a new report")
+    verify_twister_report(report)
     return 0
 
 
@@ -351,16 +400,17 @@ def test_desktop(tools, profile):
     )
 
 
-def check_clean_path(path, root):
+def check_clean_path(path, root, zephyr_base=None):
     try:
-        checked_project_path(path, root)
+        base = zephyr_base or os.environ.get("BIANLIU_ZEPHYR_BASE") or os.environ.get("ZEPHYR_BASE")
+        check_output_path(path, root, protected_roots(base))
     except RuntimeError as exc:
         sys.exit(str(exc))
 
 
-def safe_remove(path, root=ROOT):
+def safe_remove(path, root=ROOT, zephyr_base=None):
     path = Path(path)
-    check_clean_path(path, root)
+    check_clean_path(path, root, zephyr_base)
     if not path.exists():
         return False
     if path.is_dir():
@@ -370,13 +420,16 @@ def safe_remove(path, root=ROOT):
     return True
 
 
-def clean_firmware(firmware_dir=FIRMWARE, build_dir=BUILD, root=ROOT):
+def clean_firmware(firmware_dir=FIRMWARE, build_dir=BUILD, root=ROOT, zephyr_base=None):
     removed = []
     firmware_dir = Path(firmware_dir)
     build_dir = Path(build_dir)
-    check_clean_path(build_dir, root)
-    for path in (firmware_dir / "build", build_dir / "firmware", build_dir / "cache"):
-        if safe_remove(path, root):
+    targets = (firmware_dir / "build", build_dir / "firmware", build_dir / "cache")
+    # Reject the entire operation before deleting even the first valid directory.
+    for path in (build_dir, *targets):
+        check_clean_path(path, root, zephyr_base)
+    for path in targets:
+        if safe_remove(path, root, zephyr_base):
             removed.append(path.resolve().relative_to(Path(root).resolve()).as_posix())
     if build_dir.is_dir():
         try:
@@ -447,7 +500,7 @@ def main():
     if action == "firmware":
         return build_firmware(tools)
     if action == "firmware-rebuild":
-        print("Clean firmware:", clean_firmware())
+        print("Clean firmware:", clean_firmware(zephyr_base=tools.get("zephyrBase")))
         return build_firmware(tools)
     if action == "test-firmware":
         return test_firmware(tools)

@@ -79,14 +79,14 @@ class CommandsAndEnvironment(unittest.TestCase):
              "--build-dir", str(Path("firmware/build/primary"))],
         )
 
-    def test_cached_board(self):
+    def test_cached_settings(self):
         with tempfile.TemporaryDirectory() as tmp:
             build = Path(tmp)
             (build / "CMakeCache.txt").write_text(
                 "BOARD:STRING=bianliu_comm_f765vg\n", encoding="utf-8"
             )
-            self.assertEqual(build_firmware.cached_board(build), "bianliu_comm_f765vg")
-            self.assertEqual(build_firmware.cached_board(build / "missing"), "")
+            self.assertEqual(build_firmware.cached_settings(build), {"BOARD": "bianliu_comm_f765vg"})
+            self.assertEqual(build_firmware.cached_settings(build / "missing"), {})
 
     def test_west_workspace_and_build_env(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -186,15 +186,42 @@ class WarningsLayoutAndVersion(unittest.TestCase):
             root = Path(tmp)
             app = root / "firmware"
             app.mkdir()
-            for name in ("../src", str(root / "outside")):
+            base = root / "readonly/ws/deps/zephyr"
+            build_firmware.validate_layout(base, app, outputs=(app / "build/primary",))
+            for name in ("../src", "nested/primary", str(root / "outside")):
                 config = {"name": name, "board": "test"}
                 with self.subTest(name=name), patch.object(build_firmware, "APP", app), \
+                        patch.object(build_firmware, "ROOT", root), \
                         patch.object(build_firmware, "load_workbench_config", return_value=config), \
                         patch.object(build_firmware, "west_executable", return_value="west"), \
                         patch.object(build_firmware, "run") as run:
-                    with self.assertRaises(RuntimeError):
-                        build_firmware.build_firmware(root / "zephyr", root / "sdk")
+                    with self.assertRaisesRegex(RuntimeError, "Invalid Workbench build configuration"):
+                        build_firmware.build_firmware(base, root / "sdk")
                     run.assert_not_called()
+
+    def test_incremental_build_checks_cache_and_stops_on_west_warning(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        app = root / "firmware"
+        build = app / "build/primary"
+        build.mkdir(parents=True)
+        base = root / "readonly/ws/deps/zephyr"
+        cache = build / "CMakeCache.txt"
+        self.enterContext(patch.object(build_firmware, "ROOT", root))
+        self.enterContext(patch.object(build_firmware, "APP", app))
+        self.enterContext(patch.object(build_firmware, "west_executable", return_value="west"))
+        run = self.enterContext(patch.object(build_firmware, "run", return_value="warning: bad Kconfig"))
+        board = f"BOARD:STRING={build_firmware.DEFAULT_BOARD}\n"
+        for key in ("USER_CACHE_DIR", "ZEPHYR_TOOLCHAIN_CAPABILITY_CACHE_DIR"):
+            cache.write_text(f"{board}{key}:PATH={base.as_posix()}/.cache\n", encoding="utf-8")
+            with self.subTest(key=key), self.assertRaisesRegex(RuntimeError, "Expected a path below"):
+                build_firmware.build_firmware(base, root / "sdk")
+            run.assert_not_called()
+        cache.write_text(f"{board}USER_CACHE_DIR:PATH={app.as_posix()}/build/workbench-cache\n",
+                         encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError, "Build emitted 1 warning"):
+            build_firmware.build_firmware(base, root / "sdk")
+        run.assert_called_once()
+        self.assertNotIn("--cmake", run.call_args.args[0])
 
     def test_redirected_firmware_outputs_are_rejected_before_west(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -203,16 +230,19 @@ class WarningsLayoutAndVersion(unittest.TestCase):
             (workspace / ".west").mkdir(parents=True)
             build_firmware.validate_layout(workspace / "zephyr", app=root / "firmware",
                                            outputs=(root / "firmware/build/primary",))
-            for name in ("build", "build/primary", "build/workbench-cache"):
+            for name in (".", "build", "build/primary", "build/primary/zephyr",
+                         "build/primary/CMakeCache.txt", "build/workbench-cache",
+                         "build/workbench-cache/ToolchainCapabilityDatabase"):
                 app = root / name.replace("/", "-") / "firmware"
                 link = app / name
-                link.parent.mkdir(parents=True)
+                link.parent.mkdir(parents=True, exist_ok=True)
                 if os.name == "nt":
                     import _winapi
                     _winapi.CreateJunction(str(workspace), str(link))
                 else:
                     link.symlink_to(workspace, target_is_directory=True)
                 with self.subTest(name=name), patch.object(build_firmware, "APP", app), \
+                        patch.object(build_firmware, "ROOT", app.parent), \
                         patch.object(build_firmware, "west_executable", return_value="west"), \
                         patch.object(build_firmware, "run") as run:
                     with self.assertRaisesRegex(RuntimeError, "redirected path"):

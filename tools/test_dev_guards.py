@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Offline tests for tools/dev.py guards and tool discovery; never build or touch real outputs."""
+import io
 import json
 import os
 from pathlib import Path
@@ -119,6 +120,27 @@ class ToolDiscovery(unittest.TestCase):
 
 
 class CleanupGuards(unittest.TestCase):
+    def test_clean_preflights_all_outputs_against_readonly_roots(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            firmware = root / "firmware"
+            build = root / "build"
+            first = firmware / "build/primary"
+            last = build / "cache"
+            first.mkdir(parents=True)
+            last.mkdir(parents=True)
+            sentinel = first / "keep"
+            sentinel.touch()
+            for protected in (root, first, last / "protected"):
+                with self.subTest(protected=protected), \
+                        patch.dict(os.environ, {"BIANLIU_READONLY_ROOT": str(protected)}), \
+                        self.assertRaisesRegex(SystemExit, "read-only workspace"):
+                    dev.clean_firmware(firmware, build, root)
+                self.assertTrue(sentinel.exists())
+            with self.assertRaisesRegex(SystemExit, "read-only workspace"):
+                dev.clean_firmware(firmware, build, root, zephyr_base=first / "deps/zephyr")
+            self.assertTrue(sentinel.exists())
+
     def test_clean_rejects_build_link_back_to_project(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -314,6 +336,7 @@ class LocalToolsAndEntryPoints(unittest.TestCase):
         arguments = [
             "twister", "-T", "tests/message", "-T", "tests/router",
             "-p", "qemu_x86", "--outdir", "build/twister-out", "--short-build-path",
+            "-x", f"USER_CACHE_DIR:PATH={dev.ROOT.as_posix()}/build/test-cache",
         ]
         with patch.object(dev, "IS_WINDOWS", False), patch.object(dev, "run_with_west",
                                                                 return_value=0) as run_west, \
@@ -358,12 +381,57 @@ class LocalToolsAndEntryPoints(unittest.TestCase):
     def write_twister_report(path, suites):
         """Write a twister.json-shaped report: name -> (suite status, [(case, status, reason)])."""
         report = {"environment": {}, "testsuites": [
-            {"name": name, "status": status, "reason": None, "testcases": [
+            {"name": name, "status": status, "platform": "qemu_x86/atom",
+             "run_id": f"run-{name}", "reason": None, "testcases": [
                 {"identifier": case, "status": case_status, "reason": reason}
                 for case, case_status, reason in cases]}
             for name, (status, cases) in suites.items()]}
         path.write_text(json.dumps(report), encoding="utf-8")
+        path.with_name("testplan.json").write_text(json.dumps(report), encoding="utf-8")
         return path
+
+    def test_report_must_match_the_planned_cases_platform_and_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cases = [("test_a", "passed", None), ("test_b", "passed", None)]
+            path = self.write_twister_report(Path(tmp) / "twister.json", {
+                name: ("passed", cases) for name in dev.FIRMWARE_TEST_SCENARIOS
+            })
+            original = path.read_text(encoding="utf-8")
+            for change, message in (
+                    ({"testcases": [{"identifier": "test_a", "status": "passed"}]}, "missing"),
+                    ({"testcases": [{"status": "passed"}]}, "identifier"),
+                    ({"testcases": [{"identifier": "x", "status": "passed"}] * 2}, "duplicate"),
+                    ({"platform": "native_sim/native/64"}, "platform"),
+                    ({"run_id": "previous"}, "run_id"),
+                    ({"name": None}, "suite name")):
+                report = json.loads(original)
+                report["testsuites"][0].update(change)
+                path.write_text(json.dumps(report), encoding="utf-8")
+                with self.subTest(change=change), self.assertRaisesRegex(SystemExit, message):
+                    dev.verify_twister_report(path)
+
+    def test_success_without_fresh_report_is_rejected(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        project = root / "project"
+        outdir = project / "build/twister-out"
+        outdir.mkdir(parents=True)
+        tools = {"zephyrBase": str(root / "readonly/ws/deps/zephyr"),
+                 "sdk": str(root / "sdk"), "zephyrVersion": dev.EXPECTED_ZEPHYR}
+        self.enterContext(patch.object(dev, "ROOT", project))
+        west = self.enterContext(patch.object(dev, "run_with_west", return_value=0))
+        report = self.write_twister_report(outdir / "twister.json", {
+            name: ("passed", [("ok", "passed", None)]) for name in dev.FIRMWARE_TEST_SCENARIOS
+        })
+        with self.assertRaisesRegex(SystemExit, "new report"):
+            dev.test_firmware(tools)
+
+        def write_fresh_results(*args):
+            for path in (report, outdir / "testplan.json"):
+                data = path.read_text(encoding="utf-8").replace("run-", "new-run-")
+                path.write_text(data, encoding="utf-8")
+
+        west.side_effect = write_fresh_results
+        self.assertEqual(dev.test_firmware(tools), 0)
 
     def test_firmware_tests_reject_a_report_that_only_built_the_tests(self):
         # twister writes this and exits 0 when it cannot find QEMU on PATH.
@@ -448,14 +516,31 @@ class LocalToolsAndEntryPoints(unittest.TestCase):
         self.assertEqual(env["PYTHONDONTWRITEBYTECODE"], "1")
         self.assertEqual(env["GIT_OPTIONAL_LOCKS"], "0")
 
+    def test_windows_twister_uses_sdk_qemu_and_mingw_as_path_fallbacks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sdk = Path(tmp) / "sdk"
+            qemu = sdk / "hosttools/qemu"
+            qemu.mkdir(parents=True)
+            (qemu / "qemu-system-i386.exe").touch()
+            tools = {"zephyrBase": tmp, "sdk": str(sdk), "mingw": str(Path(tmp) / "mingw")}
+            with patch.object(dev, "IS_WINDOWS", True), patch.object(dev, "run") as run, \
+                    patch.object(dev.shutil, "which", return_value="west"):
+                original = os.environ["PATH"]
+                dev.run_with_west(tools, ["twister"])
+                self.assertEqual(run.call_args.kwargs["env"]["PATH"],
+                                 os.pathsep.join([original, str(qemu), tools["mingw"]]))
+                self.assertEqual(os.environ["PATH"], original)
+
     @unittest.skipUnless(os.name == "nt", "requires Windows PowerShell")
     def test_west_sees_selected_tools_after_script_overrides(self):
         with tempfile.TemporaryDirectory() as tmp:
             script = Path(tmp) / "site setup.ps1"
             script.write_text(
+                "Set-Location -LiteralPath $PSScriptRoot\n"
                 "$env:ZEPHYR_BASE='wrong'\n$env:ZEPHYR_SDK_INSTALL_DIR='wrong'\n"
                 "$env:ZEPHYR_TOOLCHAIN_VARIANT='host'\n"
                 "function west {\n"
+                f"  if ((Get-Location).Path -ne {dev.powershell_quote(dev.ROOT)}) {{ exit 43 }}\n"
                 "  if ($env:ZEPHYR_BASE -ne \"C:/dev's base\" -or "
                 "$env:ZEPHYR_SDK_INSTALL_DIR -ne 'C:/chosen sdk' -or "
                 "$env:ZEPHYR_TOOLCHAIN_VARIANT -ne 'zephyr') { exit 42 }\n"
@@ -472,13 +557,17 @@ class LocalToolsAndEntryPoints(unittest.TestCase):
                 dev.run_with_west(tools, ["twister"])
 
     def test_main_rejects_desktop_options_on_firmware_actions(self):
+        self.enterContext(patch.object(dev, "find_tools", side_effect=AssertionError("dispatched")))
+        self.enterContext(patch.object(dev, "run_tests", side_effect=AssertionError("recursion")))
         for action in ("firmware", "test-firmware", "test"):
-            with patch.object(sys, "argv", ["dev.py", action, "--profile", "Release"]):
-                with patch("sys.stderr"), self.assertRaises(SystemExit):
-                    dev.main()
-            with patch.object(sys, "argv", ["dev.py", action, "--jobs", "4"]):
-                with patch("sys.stderr"), self.assertRaises(SystemExit):
-                    dev.main()
+            for flag, value in (("--profile", "Release"), ("--jobs", "4")):
+                with self.subTest(action=action, flag=flag), \
+                        patch.object(sys, "argv", ["dev.py", action, flag, value]), \
+                        patch("sys.stderr", new_callable=io.StringIO) as stderr:
+                    with self.assertRaises(SystemExit) as stop:
+                        dev.main()
+                    self.assertEqual(stop.exception.code, 2)
+                    self.assertIn("only apply to desktop actions", stderr.getvalue())
 
     def test_main_applies_the_desktop_defaults(self):
         argv = ["dev.py", "desktop"]
