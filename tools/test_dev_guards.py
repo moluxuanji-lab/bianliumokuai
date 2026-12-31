@@ -256,7 +256,12 @@ class LocalToolsAndEntryPoints(unittest.TestCase):
         self.assertNotIn("C:\\Users\\", source)
 
     def test_firmware_tests_run_twister_on_qemu(self):
-        tools = {"zephyrBase": "C:/zephyr", "sdk": "C:/sdk", "zephyrVersion": dev.EXPECTED_ZEPHYR}
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        (root / "ws" / ".west").mkdir(parents=True)
+        self.enterContext(patch.object(dev, "ROOT", root / "project"))
+        self.enterContext(patch.dict(os.environ, {"BIANLIU_READONLY_ROOT": str(root / "ws")}))
+        tools = {"zephyrBase": str(root / "ws" / "zephyr"), "sdk": str(root / "sdk"),
+                 "zephyrVersion": dev.EXPECTED_ZEPHYR}
         arguments = [
             "twister", "-T", "tests/message", "-T", "tests/router",
             "-p", "qemu_x86", "--outdir", "build/twister-out", "--short-build-path",
