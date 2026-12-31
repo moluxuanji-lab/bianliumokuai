@@ -39,14 +39,22 @@ static void capture_process(const struct log_backend *const backend,
 	formatter(&capture_output, &msg->log, log_backend_std_get_flags());
 }
 
+static void capture_panic(const struct log_backend *const backend)
+{
+	ARG_UNUSED(backend);
+	log_backend_std_panic(&capture_output);
+}
+
 static const struct log_backend_api capture_api = {
 	.process = capture_process,
+	.panic = capture_panic,
 };
 
 LOG_BACKEND_DEFINE(capture_log_backend, capture_api, true);
 
 struct fake_io {
 	bool ready[COMM_STARTUP_PIN_COUNT];
+	unsigned int ready_calls[COMM_STARTUP_PIN_COUNT];
 	int configure_result[COMM_STARTUP_PIN_COUNT];
 	bool configure_called[COMM_STARTUP_PIN_COUNT];
 	enum comm_startup_pin_config configure_mode[COMM_STARTUP_PIN_COUNT];
@@ -66,6 +74,7 @@ static bool fake_is_ready(void *ctx, enum comm_startup_pin pin)
 {
 	struct fake_io *io = ctx;
 
+	io->ready_calls[pin]++;
 	return io->ready[pin];
 }
 
@@ -151,6 +160,69 @@ static void assert_shell_version_available(void)
 			 "unexpected version output: %s", output);
 }
 
+static void assert_safety_gpio_unavailable(enum comm_startup_pin pin)
+{
+	struct comm_startup_state state;
+	unsigned int expected_ready_calls[COMM_STARTUP_PIN_COUNT] = { 0 };
+
+	fake.ready[pin] = false;
+	for (enum comm_startup_pin checked = COMM_STARTUP_PIN_USB_POWER;
+	     checked <= pin; checked++) {
+		expected_ready_calls[checked] = 1U;
+	}
+	expected_ready_calls[COMM_STARTUP_PIN_LED] = 1U;
+
+	comm_startup_init(&fake_startup_io, &fake, &state);
+	zassert_true(state.fault, "pin %d fault was not recorded", pin);
+	zassert_true(state.led_ready, "D6 should remain available");
+	zassert_true(state.router_ready, "router should still initialize");
+	zassert_mem_equal(fake.ready_calls, expected_ready_calls,
+			  sizeof(expected_ready_calls));
+	zassert_equal(fake.configure_calls, 1U,
+		      "only D6 should be configured after safety GPIO failure");
+	assert_configured(COMM_STARTUP_PIN_LED, COMM_STARTUP_CONFIG_OUTPUT_INACTIVE);
+	assert_log_contains("Safety GPIO device unavailable");
+	assert_log_contains("initialization fault; D6 blinks at 4 Hz");
+	assert_shell_version_available();
+
+	zassert_equal(comm_startup_blink(&fake_startup_io, &fake, &state), 125U);
+	zassert_equal(fake.set_calls, 1U);
+}
+
+static void assert_safety_gpio_configure_failure(enum comm_startup_pin pin)
+{
+	struct comm_startup_state state;
+	unsigned int expected_configure_calls = (unsigned int)pin + 2U;
+
+	fake.configure_result[pin] = -EIO;
+	comm_startup_init(&fake_startup_io, &fake, &state);
+	zassert_true(state.fault, "pin %d fault was not recorded", pin);
+	zassert_true(state.led_ready, "D6 should remain available");
+	zassert_true(state.router_ready, "router should still initialize");
+	zassert_equal(fake.configure_calls, expected_configure_calls);
+	for (enum comm_startup_pin configured = COMM_STARTUP_PIN_USB_POWER;
+	     configured <= pin; configured++) {
+		enum comm_startup_pin_config expected_mode =
+			configured == COMM_STARTUP_PIN_USB_OC
+				? COMM_STARTUP_CONFIG_INPUT
+				: COMM_STARTUP_CONFIG_OUTPUT_INACTIVE;
+
+		assert_configured(configured, expected_mode);
+	}
+	for (enum comm_startup_pin skipped = pin + 1;
+	     skipped < COMM_STARTUP_PIN_LED; skipped++) {
+		zassert_false(fake.configure_called[skipped],
+			      "safety pin %d should have been skipped", skipped);
+	}
+	assert_configured(COMM_STARTUP_PIN_LED, COMM_STARTUP_CONFIG_OUTPUT_INACTIVE);
+	assert_log_contains("Safety GPIO initialization failed");
+	assert_log_contains("initialization fault; D6 blinks at 4 Hz");
+	assert_shell_version_available();
+
+	zassert_equal(comm_startup_blink(&fake_startup_io, &fake, &state), 125U);
+	zassert_equal(fake.set_calls, 1U);
+}
+
 static void assert_route_unavailable(const char *command)
 {
 	size_t size = 0U;
@@ -213,44 +285,32 @@ ZTEST(startup_faults, test_normal_startup_and_one_hz_blink)
 
 ZTEST(startup_faults, test_safety_gpio_unavailable_blinks_at_four_hz)
 {
-	struct comm_startup_state state;
-
-	fake.ready[COMM_STARTUP_PIN_RS485_DE] = false;
-	comm_startup_init(&fake_startup_io, &fake, &state);
-	zassert_true(state.fault);
-	zassert_true(state.led_ready);
-	zassert_true(state.router_ready);
-	zassert_false(fake.configure_called[COMM_STARTUP_PIN_USB_POWER]);
-	zassert_false(fake.configure_called[COMM_STARTUP_PIN_RS485_DE]);
-	zassert_false(fake.configure_called[COMM_STARTUP_PIN_USB_OC]);
-	assert_configured(COMM_STARTUP_PIN_LED, COMM_STARTUP_CONFIG_OUTPUT_INACTIVE);
-	assert_log_contains("Safety GPIO device unavailable");
-	assert_log_contains("initialization fault; D6 blinks at 4 Hz");
-	assert_shell_version_available();
-
-	zassert_equal(comm_startup_blink(&fake_startup_io, &fake, &state), 125U);
-	zassert_equal(fake.set_calls, 1U);
+	assert_safety_gpio_unavailable(COMM_STARTUP_PIN_USB_POWER);
 }
 
-ZTEST(startup_faults, test_safety_gpio_configure_failure_blinks_at_four_hz)
+ZTEST(startup_faults, test_safety_gpio_rs485_de_unavailable_blinks_at_four_hz)
 {
-	struct comm_startup_state state;
+	assert_safety_gpio_unavailable(COMM_STARTUP_PIN_RS485_DE);
+}
 
-	fake.configure_result[COMM_STARTUP_PIN_USB_OC] = -EIO;
-	comm_startup_init(&fake_startup_io, &fake, &state);
-	zassert_true(state.fault);
-	zassert_true(state.led_ready);
-	zassert_true(state.router_ready);
-	assert_configured(COMM_STARTUP_PIN_USB_POWER, COMM_STARTUP_CONFIG_OUTPUT_INACTIVE);
-	assert_configured(COMM_STARTUP_PIN_RS485_DE, COMM_STARTUP_CONFIG_OUTPUT_INACTIVE);
-	assert_configured(COMM_STARTUP_PIN_USB_OC, COMM_STARTUP_CONFIG_INPUT);
-	assert_configured(COMM_STARTUP_PIN_LED, COMM_STARTUP_CONFIG_OUTPUT_INACTIVE);
-	assert_log_contains("Safety GPIO initialization failed");
-	assert_log_contains("initialization fault; D6 blinks at 4 Hz");
-	assert_shell_version_available();
+ZTEST(startup_faults, test_safety_gpio_usb_oc_unavailable_blinks_at_four_hz)
+{
+	assert_safety_gpio_unavailable(COMM_STARTUP_PIN_USB_OC);
+}
 
-	zassert_equal(comm_startup_blink(&fake_startup_io, &fake, &state), 125U);
-	zassert_equal(fake.set_calls, 1U);
+ZTEST(startup_faults, test_safety_gpio_usb_power_configure_failure_blinks_at_four_hz)
+{
+	assert_safety_gpio_configure_failure(COMM_STARTUP_PIN_USB_POWER);
+}
+
+ZTEST(startup_faults, test_safety_gpio_rs485_de_configure_failure_blinks_at_four_hz)
+{
+	assert_safety_gpio_configure_failure(COMM_STARTUP_PIN_RS485_DE);
+}
+
+ZTEST(startup_faults, test_safety_gpio_usb_oc_configure_failure_blinks_at_four_hz)
+{
+	assert_safety_gpio_configure_failure(COMM_STARTUP_PIN_USB_OC);
 }
 
 ZTEST(startup_faults, test_d6_device_unavailable_logs_fault_and_stops_writes)
