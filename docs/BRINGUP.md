@@ -1,6 +1,6 @@
 # SWD/RTT 上板与台架步骤
 
-状态：**当前开发镜像已完成实板 SWD 烧录、RTT 启动与软件可观测项核验；PR #4 已列出的外部仪表、目检与断电计时项目由维护者明确决定本轮不检，保持未验证且不阻塞；后续接口功能验收不受此决定影响。**
+状态：**当前 60,600 B 开发镜像已完成实板 SWD 烧录、独立只读回读、RTT 正常路径与 GPIO 寄存器核对；PR #4 已列出的外部仪表、目检与断电计时项目由维护者明确决定本轮不检，保持未验证且不阻塞；后续接口功能验收不受此决定影响。**
 
 以下步骤保留作为后续新板联调的通用步骤；其中 PR #4 已列明的外部仪表、目检与断电冷启动项目按维护者决定在该 PR 不执行，未记为通过，后续接口功能验收不受影响。
 
@@ -17,13 +17,15 @@
 ## 2027-01-01 实板记录
 
 - 台架：J-Link V9 S/N `150711394`，SWD 1000 kHz，VTref 3.29–3.31 V；CPUID `0x411FC270`，DBGMCU IDCODE `0x10016451`（DEV_ID `0x451`），Flash 1 MiB。`FLASH_OPTCR=0xFFFFAAFD` 未修改，`nDBANK=1` 为 single-bank。
-- 首次烧录：`zephyr.hex` 写入时 J-Link 执行擦除、编程并通过 Program & Verify（`build/hw-flash.log`）；后续对同一 60,480 B 镜像执行 `loadfile` 时 CRC 比对匹配，跳过擦除和编程。
-- 独立只读回读：另起不含 `loadfile` 或擦写的 J-Link Commander 会话，日志记录 15 段 `CPU_ReadMem`（14×4096 B + 1×3136 B）覆盖 `0x08000000–0x0800EC3F` 共 60,480 B，且未出现 `Read from flash cache`；导出文件与本地 BIN 逐字节一致，SHA-256 为 `EB12954A792C798C0CD3507B98EC466CD73F1B38E6B26EEC4ADEB0B212C07E26`。此前同烧录会话的 `savebin` 明确来自 J-Link flash cache，不单独作为目标 Flash 回读证据；PR 验证记录提供本次只读日志与导出文件。
-- 启动与 Shell：RTT 输出当前镜像的 Zephyr 4.5.1 横幅、`Bianliu 0.1.0: ready; physical communication links disabled` 和 `USB VBUS disabled; RS485 DE inactive`；`version`、`status`、`route status`、`route stats`、`kernel thread stacks` 返回正确。六口均为 `enabled=1 ready=0 tx_queue=0/16` 且累计 `tx_enqueued=0`。
-- 时钟：实时 `RCC_CR=0x03077883`，`HSEON/HSERDY/HSEBYP/PLLON/PLLRDY` 均置位；`PLLCFGR=0x29403604`、`CFGR=0x0000940A`，`SystemCoreClock=216000000`。寄存器链路确认 HSE bypass 为预期配置，PH0 物理波形由维护者明确在 PR #4 不检并保持未验证。
-- 安全 GPIO：PC7=0、PD8=0；`GPIOC_IDR[6]=1`（低有效过流未触发）。PE10 在 250 ms 连续采样中约每 500 ms 翻转。复位运行态 `GPIOE_IDR=0x00007BFD`，其中 PE4 为高；原理图确认 PE4 经 R21 连到带 R28 10 kΩ 上拉和 C17 0.1 µF 的 `NRST-8720`。
-- 复位原因：清除 `RCC_CSR.RMVF` 后读回 0；J-Link core-only 复位（`RSetType 1`）保持 0；J-Link 仅驱动复位脚（`RSetType 2`）得到 `0x04000000`（`PINRSTF`）；默认复位策略得到 `0x14000000`（`SFTRSTF|PINRSTF`）。此前粘滞值 `0x1E000000` 同时含 BOR/PIN/POR/SFTRST，不能代表单次原因。
-- SWD-only 复用：在持久 J-Link GDB Server 会话中把 PA15 切至 AF6（`GPIOA_AFRH=0x60000000`）、PB3/PB4 切至 AF11（`GPIOB_AFRL=0x000BB000`）后，目标继续运行，随后仍可再次暂停，并通过 RTT 执行 `version` 得到 `bianliu_comm 0.1.0; protocol=1`。复位后 `GPIOA_MODER=A8000000`、`AFRH=0`，`GPIOB_MODER=00000280`、`AFRL=0`。这是寄存器注入验证；CAN3/SPI3 真实 pinctrl 接入时仍需复验。
+- 当前 60,600 B 镜像烧录：`loadfile` 执行擦除、编程和 `Program & Verify`，影响一个 64 KiB 范围（`build/hw-flash-2663ce5.log`）；烧录前后 `FLASH_OPTCR` 均为 `0xFFFFAAFD`。
+- 当前镜像独立只读回读：另起不含 `loadfile`、擦除或编程的 J-Link Commander 会话，日志记录 15 段 `CPU_ReadMem`（14×4096 B + 1×3264 B）覆盖 `0x08000000–0x0800ECB7` 共 60,600 B，未出现 `Read from flash cache`（`build/hw-readonly-2663ce5-internal.log`）。导出文件 `build/flash-readback-direct-2663ce5.bin` 与 CI BIN 逐字节一致，SHA-256 为 `597226A996230E904F1526B37E9C074F36649C71E2A8B2A57BB8B817D0F3DA38`。
+- 当前镜像启动与 Shell：RTT 输出 Zephyr 4.5.1 横幅、`Bianliu 0.1.0: ready; physical communication links disabled` 和 `USB VBUS disabled; RS485 DE inactive; D6 indicates degraded mode`；`version`、`status`、`route status`、`route stats`、`kernel thread stacks` 返回正确。六口均为 `enabled=1 ready=0 tx_queue=0/16` 且累计 `tx_enqueued=0`；`comm_router` 栈用量 1272/3072 B（unused 1800）；`route enable usb off/on` 只修改管理开关且 ready 始终为 0（`build/rtt-2663ce5-captured.log`）。RTT telnet 输入有少数字符丢失，脚本经重试和响应断言得到完整语义输出。
+- 当前镜像安全 GPIO：只读寄存器采样得到 `GPIOC_ODR=0`（PC7=0）、`GPIOD_ODR=0`（PD8=0）、`GPIOC_IDR=0x00009D42`（PC6=1，低有效过流未触发）；18 次间隔 50 ms 采样中 PE10 ODR bit10 先连续 8 次为高、随后连续 9 次为低、再回到高电平，约每 500 ms 翻转（`build/hw-gpio-2663ce5.log`）。
+- 历史 `bd90a57` 实板证据（60,480 B，BIN SHA-256 `EB12954A792C798C0CD3507B98EC466CD73F1B38E6B26EEC4ADEB0B212C07E26`）：首次执行 J-Link 擦除/编程、独立只读回读与完整启动/统计/管理开关核验；以下板级特性和注入项也记录于该历史提交，不替代当前提交的上述复验：
+  - 时钟：实时 `RCC_CR=0x03077883`，`HSEON/HSERDY/HSEBYP/PLLON/PLLRDY` 均置位；`PLLCFGR=0x29403604`、`CFGR=0x0000940A`，`SystemCoreClock=216000000`。寄存器链路确认 HSE bypass 为预期配置，PH0 物理波形由维护者明确在 PR #4 不检并保持未验证。
+  - 复位运行态 `GPIOE_IDR=0x00007BFD`，其中 PE4 为高；原理图确认 PE4 经 R21 连到带 R28 10 kΩ 上拉和 C17 0.1 µF 的 `NRST-8720`。
+  - 复位原因：清除 `RCC_CSR.RMVF` 后读回 0；J-Link core-only 复位（`RSetType 1`）保持 0；J-Link 仅驱动复位脚（`RSetType 2`）得到 `0x04000000`（`PINRSTF`）；默认复位策略得到 `0x14000000`（`SFTRSTF|PINRSTF`）。此前粘滞值 `0x1E000000` 同时含 BOR/PIN/POR/SFTRST，不能代表单次原因。
+  - SWD-only 复用：在持久 J-Link GDB Server 会话中把 PA15 切至 AF6（`GPIOA_AFRH=0x60000000`）、PB3/PB4 切至 AF11（`GPIOB_AFRL=0x000BB000`）后，目标继续运行，随后仍可再次暂停，并通过 RTT 执行 `version` 得到 `bianliu_comm 0.1.0; protocol=1`。复位后 `GPIOA_MODER=A8000000`、`AFRH=0`，`GPIOB_MODER=00000280`、`AFRL=0`。这是寄存器注入验证；CAN3/SPI3 真实 pinctrl 接入时仍需复验。
 - VCAP：现场维护者确认 VCAP1/VCAP2 已飞线补接电容，硬件整改关闭；本轮不再补测电容参数、直流电压或纹波，相关数值仍为未取得。
 
 ## 维护者明确不检项（未验证，不阻塞 PR #4）
