@@ -14,4 +14,4 @@ find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(bianliu_comm LANGUAGES C)
 
 target_include_directories(app PRIVATE include)
-target_sources(app PRIVATE src/main.c src/shell.c src/message.c src/router.c)
+target_sources(app PRIVATE src/main.c src/shell.c src/message.c src/router.c src/run_led.c)

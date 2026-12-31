@@ -345,6 +345,7 @@ class RepositoryContract(unittest.TestCase):
     def test_module_tests_use_module_names(self):
         self.assertTrue((ROOT / "tests/message/src/main.c").is_file())
         self.assertTrue((ROOT / "tests/router/src/main.c").is_file())
+        self.assertTrue((ROOT / "tests/run_led/src/main.c").is_file())
         self.assertTrue((ROOT / "tests/README.md").is_file())
         self.assertFalse((ROOT / "tests/core").exists())
 

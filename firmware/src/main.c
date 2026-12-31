@@ -2,11 +2,11 @@
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <run_led.h>
 #include <router.h>
 
 LOG_MODULE_REGISTER(comm_main, LOG_LEVEL_INF);
 
-static const struct gpio_dt_spec led = GPIO_DT_SPEC_GET(DT_ALIAS(led0), gpios);
 static const struct gpio_dt_spec usb_power =
 	GPIO_DT_SPEC_GET(DT_PATH(zephyr_user), usb_power_gpios);
 static const struct gpio_dt_spec rs485_de =
@@ -17,8 +17,7 @@ static const struct gpio_dt_spec usb_oc =
 int main(void)
 {
 	bool fault = false;
-	bool led_on = false;
-	bool led_ready = gpio_is_ready_dt(&led);
+	int led_err = run_led_init();
 
 	if (!gpio_is_ready_dt(&usb_power) || !gpio_is_ready_dt(&rs485_de) ||
 	    !gpio_is_ready_dt(&usb_oc)) {
@@ -30,27 +29,24 @@ int main(void)
 		LOG_ERR("Safety GPIO initialization failed");
 		fault = true;
 	}
-	if (!led_ready || gpio_pin_configure_dt(&led, GPIO_OUTPUT_INACTIVE) != 0) {
-		LOG_ERR("D6 initialization failed");
-		led_ready = false;
+	if (led_err != 0) {
+		LOG_ERR("D6 initialization failed (%d)", led_err);
 		fault = true;
 	}
 	if (comm_router_init() != 0) {
 		LOG_ERR("Router initialization failed");
 		fault = true;
 	}
-	LOG_INF("Bianliu %s: ready; physical communication links disabled", COMM_APP_VERSION);
-	LOG_INF("USB VBUS disabled; RS485 DE inactive; D6 indicates degraded mode");
-	while (true) {
-		if (led_ready) {
-			led_on = !led_on;
-			if (gpio_pin_set_dt(&led, led_on ? 1 : 0) != 0) {
-				LOG_ERR("D6 write failed");
-				led_ready = false;
-				fault = true;
-			}
+	if (led_err == 0) {
+		led_err = run_led_set_mode(fault ? RUN_LED_FAULT : RUN_LED_RUNNING);
+		if (led_err != 0) {
+			LOG_ERR("D6 mode setup failed (%d)", led_err);
+			fault = true;
 		}
-		k_sleep(K_MSEC(fault ? 125 : 500));
 	}
+	LOG_INF("Bianliu %s: ready; physical communication links disabled", COMM_APP_VERSION);
+	LOG_INF("USB VBUS disabled; RS485 DE inactive; D6 %s",
+		led_err != 0 ? "unavailable" :
+		(fault ? "fault blink at 4 Hz" : "running blink at 1 Hz"));
 	return 0;
 }
