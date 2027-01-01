@@ -1,18 +1,41 @@
 # 模块测试
 
-测试按固件模块组织，每个目录包含独立的 `CMakeLists.txt`、`prj.conf` 和 `src/`：
+测试按固件模块组织，每个目录包含独立的 `CMakeLists.txt`、`prj.conf` 和 `src/`，需要被 Twister 发现的套件还包含 `tests.yaml`：
 
 - `message/`：统一消息编解码
 - `router/`：六口路由内核
 - `startup/`：启动故障处理、D6 降级周期与路由不可用时的 Shell 响应
 
-新增测试时使用模块名作为目录名，不使用里程碑或阶段编号。测试源不绑定固定仿真平台。
+新增测试时使用模块名作为目录名，不使用里程碑或阶段编号。`tests.yaml` 是 Twister 发现测试的依据；缺少它时 Twister 会输出 “No testsuites found” 并以 0 退出，所以纳入 Twister 的套件必须带上，`tools/test_repo_contract.py` 会检查。测试源不绑定固定仿真平台。
+
+## Twister 模块测试
+
+在仓库根目录执行：
+
+```powershell
+python tools/dev.py test-firmware
+```
+
+该命令通过 Twister 在 `qemu_x86` 上构建并运行 `message`、`router`、`startup` 三套模块测试，报告保存在 `build/twister-out/`。各测试目录的 `CMakeLists.txt` 把 Zephyr 的工具链能力缓存重定向到 `build/test-cache/`，配置和运行测试不会写入只读的 Zephyr 工作区。
+
+Twister 在 PATH 上找不到 QEMU 时只编译测试，并且仍以 0 退出。为了避免这种“通过但什么都没跑”的结果，`tools/dev.py` 会对照 `testplan.json` 核对 `twister.json`：三套场景必须都实际执行，平台和 `run_id` 必须一致，计划中的每个用例都必须通过。
+
+构建耗时取决于主机，各用例在 QEMU 内通常不到 1 秒。Windows 上 Twister 读取 QEMU 控制台较慢，三套用例会耗费数分钟，因此 `tools/dev.py` 在 Windows 上串行执行并放宽单用例超时。需要快速反复运行单个模块时，可以直接构建并运行它，输出即时打印到终端（先按 `Ctrl-A`、再按 `X` 退出 QEMU）：
+
+```powershell
+west build -b qemu_x86 -s tests/router -d build/zr-router
+west build -d build/zr-router -t run
+```
+
+`build/twister-out/`、`build/test-cache/` 和 `build/zr-*` 都是可随时删除的本地产物，已由 `.gitignore` 忽略。
+
+测试构建日志会记录 Zephyr 板级、配置及其调用参数产生的告警。告警数量、来源和处置按具体验证记录核对；命令成功不等于零告警。这里的 QEMU 结果只验证仿真软件逻辑，实板验收按 `.github/CONTRIBUTING.md` 单独记录。
 
 ## CI 模块测试
 
-GitHub Actions 的 `Firmware build` 在编译 STM32 固件前用 Zephyr 4.5.1 的 `native_sim/native/64` 运行三个模块。在 `Run message, router and startup Ztests` 步骤中展开对应模块可查看逐例结果。任一模块构建失败、执行失败、运行超过 60 秒、没有通过的用例或缺少成功结束标志，都会使检查失败。仿真只验证软件逻辑，真实接口和实板验收仍需另行记录。
+GitHub Actions 的 `Firmware build` 先用 Zephyr 4.5.1 的 `native_sim/native/64` 直接构建并运行三个模块。在 `Run message, router and startup Ztests` 步骤中展开对应模块可查看逐例结果。任一模块构建失败、执行失败、运行超过 60 秒、没有通过的用例或缺少成功结束标志，都会使检查失败。
 
-在已安装主机编译工具、设备树编译器及 Zephyr Python 依赖的 Linux 环境，从工程根目录执行以下命令可复现测试。`ZEPHYR_BASE` 指向已完成 `west update` 的 Zephyr 源码目录。
+在已安装主机编译工具、设备树编译器及 Zephyr Python 依赖的 Linux 环境，从工程根目录执行以下命令可复现 `native_sim` 测试。`ZEPHYR_BASE` 指向已完成 `west update` 的 Zephyr 源码目录。
 
 ```bash
 (
@@ -25,6 +48,16 @@ GitHub Actions 的 `Firmware build` 在编译 STM32 固件前用 Zephyr 4.5.1 �
 )
 ```
 
-## 工具测试
+随后 CI 安装包含 ARM、x86_64 和 QEMU 的 Zephyr SDK 1.0.1，并在 `Run Twister module tests` 步骤执行 `python -B tools/dev.py test-firmware`。这一步从干净检出验证三份 `tests.yaml`、Twister 计划、真实 QEMU 执行和完整用例集，不依赖本地 `build/` 中的旧结果。
+
+仿真只验证软件逻辑，真实接口和实板验收仍需另行记录。
+
+## 覆盖范围
+
+- `message`（9 个用例）：帧编解码、CRC 向量与各类非法输入。
+- `router`（18 个用例）：六种来源 × 两种侧向的全部路径、来源内顺序与复制所有权、入口满与目的队列满、禁用与 readiness 丢失时的清理和代次失效、统计口径、保留 ID、参数校验与未初始化时的 `-EACCES`，以及两个来源线程交错提交时各来源内部顺序保持。
+- `startup`（11 个用例）：正常启动与 D6 降级周期、安全 GPIO 或 D6 故障，以及 Router 不可用时的 Shell 响应。
+
+测试钩子 `comm_router_test_reset()`/`comm_router_test_resume()` 只在 `CONFIG_ZTEST` 下编译，声明在 `firmware/include/router_test.h`。
 
 开发工具与发布脚本的离线回归测试位于 `tools/test_*.py`，通过 `python tools/dev.py test` 运行。

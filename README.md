@@ -10,7 +10,7 @@
 | --- | --- |
 | `docs/` | 原始需求与引脚基线、SRS 修订、功能设计文档、协议/接口说明、实板验收与状态记录 |
 | `firmware/` | Zephyr 固件应用（板级定义、`src/`、`include/`、构建脚本） |
-| `tests/` | 按模块组织的测试源（当前：`message`、`router`） |
+| `tests/` | 按模块组织的测试源（当前：`message`、`router`、`startup`） |
 | `tools/` | 开发入口、构建清理、发布打包与工具回归测试 |
 | `desktop/` | Qt 上位机源码（ElaWidgetTools 空窗口工程，见 `desktop/UPSTREAM.md`） |
 

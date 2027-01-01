@@ -74,7 +74,17 @@ jobs:
           sdk_archive="zephyr-sdk-1.0.1_linux-x86_64_minimal.tar.xz"
           wget -q "https://github.com/zephyrproject-rtos/sdk-ng/releases/download/v1.0.1/${sdk_archive}"
           tar -xf "${sdk_archive}" -C "$RUNNER_TEMP"
-          "$RUNNER_TEMP/zephyr-sdk-1.0.1/setup.sh" -t arm-zephyr-eabi
+          "$RUNNER_TEMP/zephyr-sdk-1.0.1/setup.sh" -h -t arm-zephyr-eabi -t x86_64-zephyr-elf
+      - name: Run Twister module tests
+        run: |
+          cd "$RUNNER_TEMP/zephyr_ws"
+          zephyr_base="$(pwd)/$(west config manifest.path)"
+          cd "$GITHUB_WORKSPACE"
+          export BIANLIU_ZEPHYR_BASE="$zephyr_base"
+          export BIANLIU_SDK_ROOT="$RUNNER_TEMP/zephyr-sdk-1.0.1"
+          export PATH="$BIANLIU_SDK_ROOT/hosttools/sysroots/x86_64-pokysdk-linux/usr/bin:$PATH"
+          test -x "$BIANLIU_SDK_ROOT/hosttools/sysroots/x86_64-pokysdk-linux/usr/bin/qemu-system-i386"
+          python -B tools/dev.py test-firmware
       - name: Build firmware
         run: |
           cd "$RUNNER_TEMP/zephyr_ws"

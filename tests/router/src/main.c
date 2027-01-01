@@ -102,7 +102,11 @@ static void wait_processed(enum comm_port port, uint64_t count)
 		    snapshot.ports[port].stats.rx_dropped >= count) {
 			return;
 		}
-		zassert_true(k_uptime_get() < deadline, "Router did not process input");
+		/* zassert_* does not return on failure, so leave the loop explicitly. */
+		if (k_uptime_get() >= deadline) {
+			zassert_true(false, "Router did not process input within 2000 ms");
+			return;
+		}
 		k_sleep(K_MSEC(1));
 	}
 }
@@ -402,6 +406,259 @@ ZTEST(router, test_public_argument_validation)
 	zassert_equal(comm_port_parse(NULL, &port), -EINVAL);
 	zassert_equal(comm_port_parse("eth", NULL), -EINVAL);
 	zassert_equal(strcmp(comm_port_name(COMM_PORT_COUNT), "invalid"), 0);
+}
+
+ZTEST(router, test_source_readiness_loss_invalidates_pending_even_after_recovery)
+{
+	struct comm_message message = make_message(0x1234U, 1U);
+	struct comm_message received;
+	struct comm_router_snapshot snapshot;
+
+	comm_router_test_reset(false);
+	zassert_ok(comm_router_submit(COMM_PORT_ETH, &message));
+	zassert_ok(comm_router_set_ready(COMM_PORT_ETH, false));
+	zassert_ok(comm_router_set_ready(COMM_PORT_ETH, true));
+	comm_router_test_resume();
+	wait_processed(COMM_PORT_ETH, 1U);
+	zassert_equal(comm_router_take_tx(COMM_PORT_USB, &received), -EAGAIN);
+	zassert_equal(comm_router_take_tx(COMM_PORT_CAN3, &received), -EAGAIN);
+	snapshot = snapshot_now();
+	zassert_equal(snapshot.ports[COMM_PORT_ETH].stats.rx_messages, 1U);
+	zassert_equal(snapshot.ports[COMM_PORT_ETH].stats.rx_dispatched, 0U);
+	zassert_equal(snapshot.ports[COMM_PORT_ETH].stats.rx_dropped, 1U);
+	zassert_equal(snapshot.ports[COMM_PORT_USB].stats.tx_enqueued, 0U);
+	zassert_equal(snapshot.ports[COMM_PORT_CAN3].stats.tx_enqueued, 0U);
+	zassert_equal(snapshot.ingress_pending, 0U);
+}
+
+ZTEST(router, test_submit_wire_on_unavailable_port_is_not_counted)
+{
+	struct comm_router_snapshot snapshot;
+	struct comm_message received;
+
+	zassert_ok(comm_router_set_ready(COMM_PORT_ETH, false));
+	zassert_equal(comm_router_submit_wire(COMM_PORT_ETH, golden, sizeof(golden)), -ENETDOWN);
+	zassert_equal(comm_router_submit_wire(COMM_PORT_ETH, golden, 1U), -ENETDOWN);
+	snapshot = snapshot_now();
+
+	zassert_equal(snapshot.ports[COMM_PORT_ETH].stats.rx_messages, 0U);
+	zassert_equal(snapshot.ports[COMM_PORT_ETH].stats.rx_bytes, 0U);
+	zassert_equal(snapshot.ports[COMM_PORT_ETH].stats.rx_dropped, 0U);
+	zassert_equal(snapshot.ports[COMM_PORT_ETH].stats.validation_errors, 0U);
+	zassert_equal(snapshot.ports[COMM_PORT_ETH].stats.unsupported, 0U);
+	zassert_equal(snapshot.ports[COMM_PORT_USB].stats.tx_enqueued, 0U);
+	zassert_equal(snapshot.ports[COMM_PORT_CAN3].stats.tx_enqueued, 0U);
+	zassert_equal(snapshot.ingress_pending, 0U);
+
+	zassert_ok(comm_router_set_ready(COMM_PORT_ETH, true));
+	zassert_ok(comm_router_submit_wire(COMM_PORT_ETH, golden, sizeof(golden)));
+	wait_processed(COMM_PORT_ETH, 1U);
+	snapshot = snapshot_now();
+	zassert_equal(snapshot.ports[COMM_PORT_ETH].stats.rx_messages, 1U);
+	zassert_equal(snapshot.ports[COMM_PORT_ETH].stats.rx_bytes, sizeof(golden));
+	zassert_equal(snapshot.ports[COMM_PORT_ETH].stats.rx_dispatched, 1U);
+	zassert_equal(snapshot.ports[COMM_PORT_ETH].stats.rx_dropped, 0U);
+	zassert_equal(snapshot.ports[COMM_PORT_ETH].stats.validation_errors, 0U);
+	zassert_equal(snapshot.ports[COMM_PORT_USB].stats.tx_enqueued, 1U);
+	zassert_equal(snapshot.ports[COMM_PORT_CAN3].stats.tx_enqueued, 1U);
+	zassert_ok(comm_router_take_tx(COMM_PORT_USB, &received));
+	zassert_equal(received.id, 0x1234U);
+	zassert_equal(received.length, 4U);
+	zassert_ok(comm_router_take_tx(COMM_PORT_CAN3, &received));
+	zassert_equal(received.id, 0x1234U);
+	zassert_equal(received.length, 4U);
+}
+
+ZTEST(router, test_dispatch_is_counted_even_without_available_destination)
+{
+	struct comm_message message = make_message(0x1234U, 1U);
+	struct comm_router_snapshot snapshot;
+
+	zassert_ok(comm_router_set_ready(COMM_PORT_USB, false));
+	zassert_ok(comm_router_set_ready(COMM_PORT_CAN3, false));
+	zassert_ok(comm_router_submit(COMM_PORT_ETH, &message));
+	wait_processed(COMM_PORT_ETH, 1U);
+	snapshot = snapshot_now();
+
+	zassert_equal(snapshot.ports[COMM_PORT_ETH].stats.rx_dispatched, 1U);
+	zassert_equal(snapshot.ports[COMM_PORT_ETH].stats.rx_dropped, 0U);
+	zassert_equal(snapshot.ports[COMM_PORT_USB].stats.tx_enqueued, 0U);
+	zassert_equal(snapshot.ports[COMM_PORT_USB].stats.tx_dropped, 0U);
+	zassert_equal(snapshot.ports[COMM_PORT_CAN3].stats.tx_enqueued, 0U);
+	zassert_equal(snapshot.ports[COMM_PORT_CAN3].stats.tx_dropped, 0U);
+	zassert_equal(snapshot.ingress_pending, 0U);
+}
+
+/* Two source threads alternate while the router is paused, so both messages
+ * from each source remain queued together before dispatch starts. The consumer
+ * then drains USB after dispatch and CAN3 afterwards, checking both copies.
+ */
+#define INTERLEAVED_PER_SOURCE 2U
+#define INTERLEAVED_SOURCES 2U
+#define INTERLEAVED_TOTAL (INTERLEAVED_PER_SOURCE * INTERLEAVED_SOURCES)
+
+struct interleaved_source {
+	enum comm_port port;
+	struct k_sem *turn;
+	struct k_sem *done;
+};
+
+K_THREAD_STACK_DEFINE(interleaved_consumer_stack, 2048);
+K_THREAD_STACK_ARRAY_DEFINE(interleaved_producer_stacks, INTERLEAVED_SOURCES, 3072);
+static struct k_thread interleaved_consumer_thread;
+static struct k_thread interleaved_producer_threads[INTERLEAVED_SOURCES];
+static K_SEM_DEFINE(interleaved_eth_turn, 0, 1);
+static K_SEM_DEFINE(interleaved_eth_done, 0, 1);
+static K_SEM_DEFINE(interleaved_rs485_turn, 0, 1);
+static K_SEM_DEFINE(interleaved_rs485_done, 0, 1);
+static K_SEM_DEFINE(interleaved_consumer_start, 0, 1);
+static K_SEM_DEFINE(interleaved_consumer_done, 0, 1);
+static const struct interleaved_source interleaved_sources[INTERLEAVED_SOURCES] = {
+	{COMM_PORT_ETH, &interleaved_eth_turn, &interleaved_eth_done},
+	{COMM_PORT_RS485, &interleaved_rs485_turn, &interleaved_rs485_done},
+};
+static struct comm_message interleaved_tx[INTERLEAVED_SOURCES][INTERLEAVED_PER_SOURCE];
+static struct comm_message interleaved_rx[INTERLEAVED_TOTAL];
+
+static void interleaved_producer(void *messages, void *source_ptr, void *unused)
+{
+	const struct interleaved_source *source = source_ptr;
+	struct comm_message *tx = messages;
+
+	ARG_UNUSED(unused);
+	for (size_t i = 0U; i < INTERLEAVED_PER_SOURCE; i++) {
+		zassert_equal(k_sem_take(source->turn, K_SECONDS(5)), 0,
+			      "producer %d did not receive a turn", source->port);
+		zassert_ok(comm_router_submit(source->port, &tx[i]));
+		k_sem_give(source->done);
+	}
+}
+
+static void interleaved_consumer(void *unused1, void *unused2, void *unused3)
+{
+	int64_t deadline;
+	size_t received = 0U;
+
+	ARG_UNUSED(unused1);
+	ARG_UNUSED(unused2);
+	ARG_UNUSED(unused3);
+	zassert_equal(k_sem_take(&interleaved_consumer_start, K_SECONDS(5)), 0,
+		      "consumer did not receive a start signal");
+	deadline = k_uptime_get() + 2000;
+	while (received < INTERLEAVED_TOTAL) {
+		int err = comm_router_take_tx(COMM_PORT_USB, &interleaved_rx[received]);
+
+		if (err == 0) {
+			received++;
+		} else if (err == -EAGAIN) {
+			if (k_uptime_get() >= deadline) {
+				zassert_true(false, "USB queue did not deliver every message");
+				break;
+			}
+			k_sleep(K_MSEC(1));
+		} else {
+			zassert_equal(err, -EAGAIN, "unexpected take_tx result %d", err);
+			break;
+		}
+	}
+	k_sem_give(&interleaved_consumer_done);
+}
+
+static void assert_source_order(const struct comm_message *messages, size_t count, uint16_t id_base)
+{
+	size_t seen = 0U;
+
+	/* ids are id_base + sequence; payload[0] repeats the sequence independently. */
+	for (size_t i = 0U; i < count; i++) {
+		if ((messages[i].id & 0xFF00U) != id_base) {
+			continue;
+		}
+		zassert_equal(messages[i].id, id_base + (uint16_t)seen);
+		zassert_equal(messages[i].payload[0], (uint8_t)seen);
+		seen++;
+	}
+	zassert_equal(seen, INTERLEAVED_PER_SOURCE);
+}
+
+ZTEST(router, test_interleaved_source_threads_keep_per_source_order)
+{
+	static const uint16_t id_bases[INTERLEAVED_SOURCES] = {0x2000U, 0x3000U};
+	k_tid_t producer_tids[INTERLEAVED_SOURCES];
+	k_tid_t consumer_tid;
+	struct comm_router_snapshot snapshot;
+	struct comm_message received;
+
+	for (size_t s = 0U; s < INTERLEAVED_SOURCES; s++) {
+		for (size_t i = 0U; i < INTERLEAVED_PER_SOURCE; i++) {
+			interleaved_tx[s][i] = make_message(id_bases[s] + (uint16_t)i, 8U);
+			interleaved_tx[s][i].payload[0] = (uint8_t)i;
+		}
+	}
+	comm_router_test_reset(false);
+	consumer_tid = k_thread_create(
+		&interleaved_consumer_thread, interleaved_consumer_stack,
+		K_THREAD_STACK_SIZEOF(interleaved_consumer_stack), interleaved_consumer,
+		NULL, NULL, NULL, CONFIG_COMM_ROUTER_PRIORITY + 2, 0, K_NO_WAIT);
+	for (size_t s = 0U; s < INTERLEAVED_SOURCES; s++) {
+		producer_tids[s] = k_thread_create(
+			&interleaved_producer_threads[s], interleaved_producer_stacks[s],
+			K_THREAD_STACK_SIZEOF(interleaved_producer_stacks[s]), interleaved_producer,
+			interleaved_tx[s], (void *)&interleaved_sources[s], NULL,
+			CONFIG_COMM_ROUTER_PRIORITY + 1, 0, K_NO_WAIT);
+	}
+
+	/* Alternate the source threads: ETH[0], RS485[0], ETH[1], RS485[1]. */
+	for (size_t i = 0U; i < INTERLEAVED_PER_SOURCE; i++) {
+		for (size_t s = 0U; s < INTERLEAVED_SOURCES; s++) {
+			k_sem_give(interleaved_sources[s].turn);
+			zassert_equal(k_sem_take(interleaved_sources[s].done, K_SECONDS(5)), 0,
+				      "source %d did not finish its submission",
+				      interleaved_sources[s].port);
+		}
+	}
+	snapshot = snapshot_now();
+	zassert_equal(snapshot.ingress_pending, INTERLEAVED_TOTAL);
+	for (size_t s = 0U; s < INTERLEAVED_SOURCES; s++) {
+		enum comm_port port = interleaved_sources[s].port;
+
+		zassert_equal(snapshot.ports[port].stats.rx_messages, INTERLEAVED_PER_SOURCE);
+		zassert_equal(snapshot.ports[port].stats.rx_dispatched, 0U);
+		zassert_equal(snapshot.ports[port].stats.rx_dropped, 0U);
+		zassert_ok(k_thread_join(producer_tids[s], K_SECONDS(5)));
+	}
+
+	comm_router_test_resume();
+	k_sem_give(&interleaved_consumer_start);
+	zassert_equal(k_sem_take(&interleaved_consumer_done, K_SECONDS(5)), 0,
+		      "consumer did not finish");
+	zassert_ok(k_thread_join(consumer_tid, K_SECONDS(5)));
+
+	/* USB delivered every message once and each source kept its own order. */
+	for (size_t s = 0U; s < INTERLEAVED_SOURCES; s++) {
+		assert_source_order(interleaved_rx, INTERLEAVED_TOTAL, id_bases[s]);
+	}
+	zassert_equal(comm_router_take_tx(COMM_PORT_USB, &received), -EAGAIN);
+
+	/* CAN3 held the second copy in the same per-source order until drained. */
+	for (size_t n = 0U; n < INTERLEAVED_TOTAL; n++) {
+		zassert_ok(comm_router_take_tx(COMM_PORT_CAN3, &interleaved_rx[n]));
+	}
+	for (size_t s = 0U; s < INTERLEAVED_SOURCES; s++) {
+		assert_source_order(interleaved_rx, INTERLEAVED_TOTAL, id_bases[s]);
+	}
+	zassert_equal(comm_router_take_tx(COMM_PORT_CAN3, &received), -EAGAIN);
+
+	snapshot = snapshot_now();
+	for (size_t s = 0U; s < INTERLEAVED_SOURCES; s++) {
+		enum comm_port port = interleaved_sources[s].port;
+
+		zassert_equal(snapshot.ports[port].stats.rx_messages, INTERLEAVED_PER_SOURCE);
+		zassert_equal(snapshot.ports[port].stats.rx_dispatched, INTERLEAVED_PER_SOURCE);
+		zassert_equal(snapshot.ports[port].stats.rx_dropped, 0U);
+	}
+	zassert_equal(snapshot.ports[COMM_PORT_USB].stats.tx_enqueued, INTERLEAVED_TOTAL);
+	zassert_equal(snapshot.ports[COMM_PORT_CAN3].stats.tx_enqueued, INTERLEAVED_TOTAL);
+	zassert_equal(snapshot.ingress_pending, 0U);
 }
 
 ZTEST_SUITE(router, NULL, router_setup, router_before, NULL, NULL);
