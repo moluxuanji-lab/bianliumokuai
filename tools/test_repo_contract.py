@@ -349,6 +349,12 @@ class RepositoryContract(unittest.TestCase):
         self.assertTrue((ROOT / "tests/README.md").is_file())
         self.assertFalse((ROOT / "tests/core").exists())
 
+    def test_build_output_directories_are_ignored(self):
+        ignored = self.read(".gitignore")
+        for entry in ("/build/", "/firmware/build/", "/dist/", "/release/",
+                      "/.bianliu.local.json"):
+            self.assertIn(entry, ignored)
+
 
 class LicenseContractFixtures(unittest.TestCase):
     def test_accepts_supported_comment_forms_and_discovers_types(self):
