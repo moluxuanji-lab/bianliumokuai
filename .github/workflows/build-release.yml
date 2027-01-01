@@ -5,9 +5,7 @@ on:
   push:
     branches: [main]
     tags: ['v*']
-    paths-ignore: ['**/.vscode/**', 'docs/baseline/**', 'docs/review/**', 'LICENSE']
   pull_request:
-    paths-ignore: ['**/.vscode/**', 'docs/baseline/**', 'docs/review/**', 'LICENSE']
   workflow_dispatch:
 
 permissions:
@@ -148,6 +146,7 @@ jobs:
             firmware/build/primary/zephyr/zephyr.bin
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
         with:
           name: ztest-reports
           path: |
@@ -207,7 +206,7 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.13'
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: firmware-build
           path: firmware-build
@@ -236,9 +235,44 @@ jobs:
         # An existing release is never overwritten: delete it by hand to rerun.
         working-directory: release
         run: |
+          set -Eeuo pipefail
           assets=(firmware.elf firmware.hex firmware.bin SHA256SUMS.txt)
-          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          release_pages="$RUNNER_TEMP/releases.json"
+          # Published and draft releases are both visible to this push-capable token.
+          if ! gh api --paginate --slurp \
+              "repos/${GITHUB_REPOSITORY}/releases?per_page=100" > "$release_pages"; then
+            echo "::error::could not query existing releases for $GITHUB_REF_NAME" >&2
+            exit 1
+          fi
+          if ! release_state="$(python -B - "$release_pages" "$GITHUB_REF_NAME" <<'PY'
+          import json
+          import sys
+
+          pages_path, tag = sys.argv[1:]
+          try:
+              with open(pages_path, encoding="utf-8") as stream:
+                  pages = json.load(stream)
+              if not isinstance(pages, list) or any(not isinstance(page, list) for page in pages):
+                  raise ValueError("expected an array of release pages")
+              releases = [release for page in pages for release in page]
+              if any(not isinstance(release, dict) or not isinstance(release.get("tag_name"), str)
+                     for release in releases):
+                  raise ValueError("release entry has no string tag_name")
+          except (OSError, ValueError) as error:
+              print(f"invalid release list: {error}", file=sys.stderr)
+              raise SystemExit(2)
+          print("exists" if any(release["tag_name"] == tag for release in releases) else "absent")
+          PY
+          )"; then
+            echo "::error::could not verify whether release $GITHUB_REF_NAME exists" >&2
+            exit 1
+          fi
+          if [[ "$release_state" == "exists" ]]; then
             echo "::error::release $GITHUB_REF_NAME already exists; delete it before rerunning"
+            exit 1
+          fi
+          if [[ "$release_state" != "absent" ]]; then
+            echo "::error::unexpected release lookup result: $release_state" >&2
             exit 1
           fi
           gh release create "$GITHUB_REF_NAME" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --verify-tag \

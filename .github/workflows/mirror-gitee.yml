@@ -80,12 +80,14 @@ jobs:
 
           # A push that silently skipped a tag must not look like success.
           echo "Verifying that every tag reached Gitee"
-          remote_tags="$("${git_http[@]}" ls-remote --tags "$target")"
+          local_tags="$(git for-each-ref --format=$'%(objectname)\t%(refname)' refs/tags)"
+          remote_tags="$(timeout --kill-after=10s 45s "${git_http[@]}" ls-remote --tags "$target")"
           missing=0
-          while read -r tag; do
-            if ! grep -q "refs/tags/${tag}\$" <<<"$remote_tags"; then
-              echo "::error::tag ${tag} is missing on Gitee"
+          while IFS= read -r ref_line; do
+            [[ -n "$ref_line" ]] || continue
+            if ! grep -Fqx -- "$ref_line" <<<"$remote_tags"; then
+              echo "::error::tag ${ref_line#*refs/tags/} is missing on Gitee or points to a different object"
               missing=1
             fi
-          done < <(git tag -l)
+          done <<<"$local_tags"
           exit "$missing"
