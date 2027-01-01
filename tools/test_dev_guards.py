@@ -722,21 +722,40 @@ class LocalToolsAndEntryPoints(unittest.TestCase):
             self.assertTrue(command.endswith("west 'twister'"))
 
     @unittest.skipUnless(os.name == "nt", "requires Windows PowerShell")
-    def test_west_sees_selected_tools_after_script_overrides(self):
+    def test_west_sees_selected_tools_and_path_after_script_overrides(self):
         with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sdk = root / "sdk"
+            qemu = sdk / "hosttools/qemu"
+            qemu.mkdir(parents=True)
+            (qemu / "qemu-system-i386.exe").touch()
+            mingw = root / "mingw"
+            mingw.mkdir()
             script = Path(tmp) / "site setup.ps1"
             script.write_text(
                 "Set-Location -LiteralPath $PSScriptRoot\n"
                 "$env:ZEPHYR_BASE='wrong'\n$env:ZEPHYR_SDK_INSTALL_DIR='wrong'\n"
                 "$env:ZEPHYR_TOOLCHAIN_VARIANT='host'\n"
+                "$env:PYTHONDONTWRITEBYTECODE='0'\n$env:GIT_OPTIONAL_LOCKS='1'\n"
+                f"$env:PATH={dev.powershell_quote(root / 'wrong-path')}\n"
                 "function west {\n"
                 f"  if ((Get-Location).Path -ne {dev.powershell_quote(dev.ROOT)}) {{ exit 43 }}\n"
                 "  if ($env:ZEPHYR_BASE -ne \"C:/dev's base\" -or "
-                "$env:ZEPHYR_SDK_INSTALL_DIR -ne 'C:/chosen sdk' -or "
-                "$env:ZEPHYR_TOOLCHAIN_VARIANT -ne 'zephyr') { exit 42 }\n"
+                f"$env:ZEPHYR_SDK_INSTALL_DIR -ne {dev.powershell_quote(sdk.as_posix())} -or "
+                "$env:ZEPHYR_TOOLCHAIN_VARIANT -ne 'zephyr' -or "
+                "$env:PYTHONDONTWRITEBYTECODE -ne '1' -or "
+                "$env:GIT_OPTIONAL_LOCKS -ne '0') { exit 42 }\n"
+                "  $parts = $env:PATH -split [IO.Path]::PathSeparator\n"
+                "  if ($parts.Count -lt 2 -or "
+                f"$parts[0] -ne {dev.powershell_quote(qemu)} -or "
+                f"$parts[1] -ne {dev.powershell_quote(mingw)}) {{ exit 44 }}\n"
                 "}\n", encoding="utf-8")
-            tools = {"envScript": str(script), "zephyrBase": "C:/dev's base",
-                     "sdk": "C:/chosen sdk"}
+            tools = {
+                "envScript": str(script),
+                "zephyrBase": "C:/dev's base",
+                "sdk": str(sdk),
+                "mingw": str(mingw),
+            }
             self.assertEqual(dev.run_with_west(tools, ["twister"]), 0)
 
     def test_west_is_required_without_an_environment_script(self):

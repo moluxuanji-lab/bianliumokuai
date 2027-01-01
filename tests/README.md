@@ -20,9 +20,11 @@ python tools/dev.py test-firmware
 
 Twister 在 PATH 上找不到 QEMU 时只编译测试，并且仍以 0 退出。为了避免这种“通过但什么都没跑”的结果，`tools/dev.py` 会对照 `testplan.json` 核对 `twister.json`：三套场景必须都实际执行，平台和 `run_id` 必须一致，计划中的每个用例都必须通过。
 
-构建耗时取决于主机，各用例在 QEMU 内通常不到 1 秒。Windows 上 Twister 读取 QEMU 控制台较慢，三套用例会耗费数分钟，因此 `tools/dev.py` 在 Windows 上串行执行并放宽单用例超时。需要快速反复运行单个模块时，可以直接构建并运行它，输出即时打印到终端（先按 `Ctrl-A`、再按 `X` 退出 QEMU）：
+构建耗时取决于主机，各用例在 QEMU 内通常不到 1 秒。Windows 上 Twister 读取 QEMU 控制台较慢，三套用例会耗费数分钟，因此 `tools/dev.py` 在 Windows 上串行执行并放宽单用例超时。需要快速反复运行单个模块时，先激活 Zephyr 环境，再执行以下命令直接构建并运行（当前终端的 `PATH` 需能优先找到 SDK 中的 QEMU 和匹配的 MinGW 运行时；输出即时打印到终端，先按 `Ctrl-A`、再按 `X` 退出 QEMU）：
 
 ```powershell
+$env:PYTHONDONTWRITEBYTECODE = '1'
+$env:GIT_OPTIONAL_LOCKS = '0'
 west build -b qemu_x86 -s tests/router -d build/zr-router
 west build -d build/zr-router -t run
 ```
@@ -55,7 +57,7 @@ GitHub Actions 的 `Firmware build` 先用 Zephyr 4.5.1 的 `native_sim/native/6
 ## 覆盖范围
 
 - `message`（9 个用例）：帧编解码、CRC 向量与各类非法输入。
-- `router`（18 个用例）：六种来源 × 两种侧向的全部路径、来源内顺序与复制所有权、入口满与目的队列满、禁用与 readiness 丢失时的清理和代次失效、统计口径、保留 ID、参数校验与未初始化时的 `-EACCES`，以及两个来源线程交错提交时各来源内部顺序保持。
+- `router`（19 个用例）：六种来源 × 两种侧向的全部路径、来源内顺序与复制所有权、入口满与目的队列满、禁用与 readiness 丢失时的清理和代次失效、统计口径、保留 ID、参数校验与未初始化时的 `-EACCES`，以及两个来源线程交错提交时各来源内部顺序保持和失败路径的线程回收。
 - `startup`（11 个用例）：正常启动与 D6 降级周期、安全 GPIO 或 D6 故障，以及 Router 不可用时的 Shell 响应。
 
 测试钩子 `comm_router_test_reset()`/`comm_router_test_resume()` 只在 `CONFIG_ZTEST` 下编译，声明在 `firmware/include/router_test.h`。
