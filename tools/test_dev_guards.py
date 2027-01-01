@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Offline tests for tools/dev.py guards and tool discovery; never build or touch real outputs."""
+import errno
 import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -111,6 +114,27 @@ class ToolDiscovery(unittest.TestCase):
         with self.assertRaises(SystemExit):
             dev.need({}, "sdk")
 
+    def test_run_enforces_timeout_and_preserves_command_errors(self):
+        self.assertEqual(
+            dev.run([sys.executable, "-B", "-c", "print('ok')"], timeout=15), 0
+        )
+        with self.assertRaises(subprocess.CalledProcessError) as caught:
+            dev.run([sys.executable, "-B", "-c", "import sys; sys.exit(5)"], timeout=15)
+        self.assertEqual(caught.exception.returncode, 5)
+        start = time.monotonic()
+        with self.assertRaisesRegex(RuntimeError, r"Timed out after 0\.2s"):
+            dev.run(
+                [sys.executable, "-B", "-c", "import time; time.sleep(30)"],
+                timeout=0.2,
+            )
+        self.assertLess(time.monotonic() - start, 8)
+
+    def test_cli_reports_oserror_without_a_traceback(self):
+        with patch.object(dev, "main", side_effect=PermissionError("access denied")), \
+                patch("sys.stderr", new_callable=io.StringIO) as stderr:
+            self.assertEqual(dev.cli(), 1)
+        self.assertEqual(stderr.getvalue().strip(), "ERROR: access denied")
+
     def test_firmware_env_sets_read_only_cache_safe_values(self):
         tools = {"zephyrBase": "C:/zephyr", "sdk": "C:/sdk"}
         env = dev.firmware_env(tools)
@@ -207,6 +231,31 @@ class CleanupGuards(unittest.TestCase):
             self.assertFalse((build / "firmware").exists())
             self.assertFalse((build / "cache").exists())
             self.assertTrue((firmware / "src" / "main.c").exists())
+
+    def test_clean_firmware_keeps_nonempty_build_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            firmware = root / "firmware"
+            build = root / "build"
+            (firmware / "build" / "primary").mkdir(parents=True)
+            (build / "firmware").mkdir(parents=True)
+            (build / "cache").mkdir(parents=True)
+            sentinel = build / "notes.txt"
+            sentinel.write_text("keep", encoding="utf-8")
+            removed = dev.clean_firmware(firmware_dir=firmware, build_dir=build, root=root)
+            self.assertEqual(set(removed), {"firmware/build", "build/firmware", "build/cache"})
+            self.assertTrue(sentinel.is_file())
+
+    def test_clean_firmware_reports_build_root_permission_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            firmware = root / "firmware"
+            build = root / "build"
+            build.mkdir()
+            denied = PermissionError(errno.EACCES, "access denied", str(build))
+            with patch.object(Path, "rmdir", side_effect=denied):
+                with self.assertRaisesRegex(RuntimeError, "Cannot remove firmware build directory"):
+                    dev.clean_firmware(firmware_dir=firmware, build_dir=build, root=root)
 
     def test_clean_desktop_checks_cmake_source(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -430,6 +479,7 @@ class LocalToolsAndEntryPoints(unittest.TestCase):
                 patch.object(dev, "verify_twister_report") as verify:
             self.assertEqual(dev.test_firmware(tools), 0)
         self.assertEqual(run_west.call_args.args[1], arguments)
+        self.assertEqual(run_west.call_args.kwargs["timeout"], dev.FIRMWARE_TEST_TIMEOUT)
         self.assertEqual(verify.call_args.args[0],
                          dev.ROOT / "build" / "twister-out" / "twister.json")
 
@@ -442,6 +492,7 @@ class LocalToolsAndEntryPoints(unittest.TestCase):
         self.assertEqual(run_west.call_args.args[1], arguments + [
             "--jobs", "1", "--timeout-multiplier", str(dev.WINDOWS_TEST_TIMEOUT_MULTIPLIER),
         ])
+        self.assertEqual(run_west.call_args.kwargs["timeout"], dev.FIRMWARE_TEST_TIMEOUT)
 
     def test_twister_refuses_redirected_or_protected_output_before_launch(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -497,6 +548,22 @@ class LocalToolsAndEntryPoints(unittest.TestCase):
                 with self.subTest(change=change), self.assertRaisesRegex(SystemExit, message):
                     dev.verify_twister_report(path)
 
+    def test_report_requires_a_readable_valid_test_plan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cases = [("test_a", "passed", None)]
+            path = self.write_twister_report(Path(tmp) / "twister.json", {
+                name: ("passed", cases) for name in dev.FIRMWARE_TEST_SCENARIOS
+            })
+            plan = path.with_name("testplan.json")
+            plan.unlink()
+            with self.assertRaisesRegex(SystemExit, r"Cannot read the twister report .*testplan.json"):
+                dev.verify_twister_report(path)
+            for malformed in ("[]", '{"testsuites": {}}', '{"testsuites": [1]}'):
+                plan.write_text(malformed, encoding="utf-8")
+                with self.subTest(malformed=malformed), \
+                        self.assertRaisesRegex(SystemExit, "Invalid testsuites"):
+                    dev.verify_twister_report(path)
+
     def test_success_without_fresh_report_is_rejected(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         project = root / "project"
@@ -512,7 +579,7 @@ class LocalToolsAndEntryPoints(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "new report"):
             dev.test_firmware(tools)
 
-        def write_fresh_results(*args):
+        def write_fresh_results(*args, **kwargs):
             for path in (report, outdir / "testplan.json"):
                 data = path.read_text(encoding="utf-8").replace("run-", "new-run-")
                 path.write_text(data, encoding="utf-8")
@@ -590,7 +657,9 @@ class LocalToolsAndEntryPoints(unittest.TestCase):
     def test_west_runs_with_a_process_scoped_execution_policy(self):
         tools = {"envScript": "C:/env script/env.ps1", "zephyrBase": "C:/zephyr", "sdk": "C:/sdk"}
         with patch.object(dev, "IS_WINDOWS", True), patch.object(dev, "run", return_value=0) as run:
-            self.assertEqual(dev.run_with_west(tools, ["twister", "-T", "tests/router"]), 0)
+            self.assertEqual(
+                dev.run_with_west(tools, ["twister", "-T", "tests/router"], timeout=42), 0
+            )
         command = run.call_args.args[0]
         self.assertEqual(command[:5], ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
                                        "-Command"])
@@ -602,6 +671,12 @@ class LocalToolsAndEntryPoints(unittest.TestCase):
         env = run.call_args.kwargs["env"]
         self.assertEqual(env["PYTHONDONTWRITEBYTECODE"], "1")
         self.assertEqual(env["GIT_OPTIONAL_LOCKS"], "0")
+        self.assertEqual(run.call_args.kwargs["timeout"], 42)
+        with patch.object(dev, "IS_WINDOWS", False), \
+                patch.object(dev.shutil, "which", return_value="west"), \
+                patch.object(dev, "run", return_value=0) as run:
+            self.assertEqual(dev.run_with_west(tools, ["twister"], timeout=43), 0)
+        self.assertEqual(run.call_args.kwargs["timeout"], 43)
 
     def test_windows_twister_uses_sdk_qemu_and_mingw_as_path_fallbacks(self):
         with tempfile.TemporaryDirectory() as tmp:

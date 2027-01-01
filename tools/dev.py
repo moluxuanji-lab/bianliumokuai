@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Discover tools, build or clean firmware and desktop targets, and run repository checks."""
 import argparse
+import errno
 import json
 import os
 from pathlib import Path
@@ -9,9 +10,9 @@ import subprocess
 import sys
 
 if __package__:
-    from .build_firmware import check_output_path, protected_roots, validate_layout
+    from .build_firmware import check_output_path, protected_roots, run_process, validate_layout
 else:
-    from build_firmware import check_output_path, protected_roots, validate_layout
+    from build_firmware import check_output_path, protected_roots, run_process, validate_layout
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,11 +27,12 @@ QT_VERSION = "6.12.0"
 DESKTOP_PROFILES = {"Debug": "debug", "Release": "release"}
 DESKTOP_ACTIONS = {"desktop", "desktop-rebuild", "desktop-clean", "desktop-test"}
 FIRMWARE_TEST_SUITES = ("tests/message", "tests/router")
-# The scenario names those directories declare in tests.yaml, as twister reports them.
+# Twister scenario names expected from the message and router suites under tests/.
 FIRMWARE_TEST_SCENARIOS = ("bianliu_comm.message", "bianliu_comm.router")
 FIRMWARE_TEST_PLATFORM = "qemu_x86"
-# twister on Windows drains the QEMU console at roughly 60 B/s; see test_firmware().
+# Measured on Windows: twister drained the QEMU console at roughly 60 B/s; see test_firmware().
 WINDOWS_TEST_TIMEOUT_MULTIPLIER = 6
+FIRMWARE_TEST_TIMEOUT = 15 * 60
 
 
 def first_path(env_name, choices, marker=None):
@@ -155,11 +157,13 @@ def need(tools, *names):
             )
 
 
-def run(command, env=None, cwd=ROOT):
-    print("Running:", subprocess.list2cmdline([str(arg) for arg in command]), flush=True)
-    return subprocess.run(
-        [str(arg) for arg in command], cwd=str(cwd), env=env, check=True
-    ).returncode
+def run(command, env=None, cwd=ROOT, timeout=None):
+    """Run a child command, raising CalledProcessError on a non-zero exit."""
+    args = [str(arg) for arg in command]
+    returncode, _ = run_process(args, timeout=timeout, env=env, cwd=cwd)
+    if returncode != 0:
+        raise subprocess.CalledProcessError(returncode, args)
+    return returncode
 
 
 def firmware_env(tools):
@@ -184,7 +188,7 @@ def powershell_quote(value):
     return "'" + str(value).replace("'", "''") + "'"
 
 
-def run_with_west(tools, west_arguments):
+def run_with_west(tools, west_arguments, timeout=None):
     """Run `west <arguments>` in the Zephyr environment.
 
     On Windows west normally comes from the optional environment script; the
@@ -192,8 +196,8 @@ def run_with_west(tools, west_arguments):
     """
     env = firmware_env(tools)
     if IS_WINDOWS:
-        # The SDK's QEMU DLLs may depend on the MinGW runtime. Keep PATH
-        # overrides first and limit these fallbacks to the test process.
+        # The SDK's QEMU DLLs may depend on the MinGW runtime. Keep existing PATH
+        # entries first and append these only as fallbacks for the test process.
         qemu = Path(tools["sdk"]) / "hosttools" / "qemu"
         if (qemu / "qemu-system-i386.exe").is_file():
             extra = [str(qemu)]
@@ -211,10 +215,11 @@ def run_with_west(tools, west_arguments):
         return run(
             ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", code],
             env=env,
+            timeout=timeout,
         )
     if not shutil.which("west"):
         sys.exit("Missing west on PATH; set BIANLIU_ENV_SCRIPT or install west")
-    return run(["west", *west_arguments], env=env)
+    return run(["west", *west_arguments], env=env, timeout=timeout)
 
 
 def check_zephyr_version(tools):
@@ -344,15 +349,15 @@ def test_firmware(tools):
         "--short-build-path", "-x", f"USER_CACHE_DIR:PATH={cache.as_posix()}",
     ]
     if IS_WINDOWS:
-        # twister's Windows handler reads the QEMU console one byte at a time from a
-        # thread that competes with its own polling loop, so about 5 KiB of ztest output
-        # takes over a minute to arrive although the suite itself runs in seconds. One
-        # suite at a time halves that, and the timeout must cover the slower drain.
+        # Measured with this Twister version: its Windows handler reads the QEMU console
+        # one byte at a time, so about 5 KiB of ztest output took over a minute to arrive
+        # although the suite ran in seconds. One suite at a time roughly halved that.
+        # Widen twister's per-test timeout to cover the slower console drain.
         arguments += [
             "--jobs", "1", "--timeout-multiplier", str(WINDOWS_TEST_TIMEOUT_MULTIPLIER),
         ]
     previous = report_stamp(report)
-    run_with_west(tools, arguments)
+    run_with_west(tools, arguments, timeout=FIRMWARE_TEST_TIMEOUT)
     if previous and report_stamp(report) == previous:
         sys.exit("Twister did not generate a new report")
     verify_twister_report(report)
@@ -409,6 +414,7 @@ def test_desktop(tools, profile):
 
 
 def check_clean_path(path, root, zephyr_base=None):
+    """Refuse a cleanup target outside the project or inside a protected workspace."""
     try:
         if zephyr_base is None:
             zephyr_base = resolve_zephyr_base(root=root)
@@ -448,8 +454,12 @@ def clean_firmware(firmware_dir=None, build_dir=None, root=None, zephyr_base=Non
         try:
             build_dir.rmdir()
             removed.append(build_dir.resolve().relative_to(Path(root).resolve()).as_posix())
-        except OSError:
-            pass
+        except OSError as exc:
+            if exc.errno not in (errno.ENOTEMPTY, errno.EEXIST, errno.ENOENT) and (
+                    getattr(exc, "winerror", None) != 145):
+                raise RuntimeError(
+                    f"Cannot remove firmware build directory {build_dir}: {exc}"
+                ) from exc
     return removed
 
 
@@ -529,9 +539,16 @@ def main():
     return 0
 
 
-if __name__ == "__main__":
+def cli():
     try:
-        sys.exit(main())
+        return main()
     except subprocess.CalledProcessError as exc:
         print(f"ERROR: command failed ({exc.returncode}): {exc.cmd}", file=sys.stderr)
-        sys.exit(exc.returncode or 1)
+        return exc.returncode or 1
+    except (RuntimeError, OSError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(cli())

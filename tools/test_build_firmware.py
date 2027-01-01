@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Offline tests for tools/build_firmware.py Workbench-compatible build parameters."""
+import errno
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -125,6 +128,171 @@ class CommandsAndEnvironment(unittest.TestCase):
                 build_firmware.size_tool_for(sdk / "missing")
 
 
+class ProcessExecution(unittest.TestCase):
+    def test_run_returns_output_and_rejects_nonzero_exit(self):
+        script = "print('alpha'); print('beta')"
+        output = build_firmware.run(
+            [sys.executable, "-B", "-c", script], timeout=15
+        )
+        self.assertIn("alpha\nbeta\n", output)
+
+        with self.assertRaisesRegex(RuntimeError, r"Command failed \(7\)"):
+            build_firmware.run(
+                [sys.executable, "-B", "-c", "import sys; print('before'); sys.exit(7)"],
+                timeout=15,
+            )
+
+    def test_timeout_kills_the_command_and_raises_promptly(self):
+        start = time.monotonic()
+        with self.assertRaisesRegex(RuntimeError, r"Timed out after 0\.2s"):
+            build_firmware.run(
+                [sys.executable, "-B", "-c", "import time; time.sleep(30)"],
+                timeout=0.2,
+            )
+        self.assertLess(time.monotonic() - start, 8)
+
+    def test_windows_taskkill_failure_falls_back_and_is_reported(self):
+        class FakeProcess:
+            pid = 4242
+
+            def __init__(self):
+                self.killed = False
+
+            def kill(self):
+                self.killed = True
+
+            def wait(self, timeout=None):
+                return 0
+
+        process = FakeProcess()
+        failed = subprocess.CompletedProcess(
+            ["taskkill"], 5, stdout=b"", stderr=b"access denied"
+        )
+        with patch.object(build_firmware.os, "name", "nt"), \
+                patch.object(build_firmware.subprocess, "run", return_value=failed) as taskkill:
+            problems = build_firmware._terminate_process_tree(process, timeout=1)
+        self.assertTrue(process.killed)
+        self.assertIn("taskkill exited 5: access denied", problems)
+        self.assertEqual(taskkill.call_args.args[0], ["taskkill", "/PID", "4242", "/T", "/F"])
+        self.assertEqual(taskkill.call_args.kwargs["timeout"], 1)
+
+    def test_posix_process_group_already_gone_is_not_a_cleanup_failure(self):
+        class ExitedProcess:
+            pid = 4244
+
+            def __init__(self):
+                self.killed = False
+
+            def kill(self):
+                self.killed = True
+
+            def wait(self, timeout=None):
+                return 0
+
+        process = ExitedProcess()
+        with patch.object(build_firmware.os, "name", "posix"), \
+                patch.object(build_firmware.signal, "SIGKILL", 9, create=True), \
+                patch.object(build_firmware.os, "killpg", create=True,
+                             side_effect=ProcessLookupError) as killpg:
+            problems = build_firmware._terminate_process_tree(process, timeout=1)
+        self.assertEqual(problems, [])
+        self.assertFalse(process.killed)
+        killpg.assert_called_once_with(4244, 9)
+
+    def test_cleanup_failure_is_bounded_and_included_in_timeout_error(self):
+        class NeverExits:
+            pid = 4243
+
+            def __init__(self):
+                self.stdout = iter(())
+                self.returncode = None
+                self.wait_calls = 0
+
+            def kill(self):
+                raise PermissionError("access denied")
+
+            def wait(self, timeout=None):
+                self.wait_calls += 1
+                if timeout is not None:
+                    raise subprocess.TimeoutExpired(["fake"], timeout)
+                return 0
+
+        process = NeverExits()
+        failed = subprocess.CompletedProcess(["taskkill"], 1, stdout=b"", stderr=b"denied")
+        with patch.object(build_firmware.os, "name", "nt"), \
+                patch.object(build_firmware.subprocess, "run", return_value=failed), \
+                patch.object(build_firmware.subprocess, "Popen", return_value=process), \
+                patch.object(build_firmware, "PROCESS_CLEANUP_TIMEOUT", 0.01):
+            with self.assertRaises(RuntimeError) as caught:
+                build_firmware.run_process(["fake-command"], timeout=0.01)
+        message = str(caught.exception)
+        self.assertIn("Timed out after 0.01s: fake-command", message)
+        self.assertIn("taskkill exited 1: denied", message)
+        self.assertIn("direct process kill failed: access denied", message)
+        self.assertIn("process did not exit within 0.01s after direct kill", message)
+        self.assertEqual(process.wait_calls, 3)
+
+    def test_interruption_terminates_the_process_tree_and_is_reraised(self):
+        class InterruptedProcess:
+            pid = 4245
+
+            def __init__(self):
+                self.stdout = iter(())
+                self.returncode = None
+
+            def wait(self, timeout=None):
+                raise KeyboardInterrupt
+
+        process = InterruptedProcess()
+        with patch.object(build_firmware.subprocess, "Popen", return_value=process), \
+                patch.object(build_firmware, "_terminate_process_tree",
+                             return_value=[]) as terminate:
+            with self.assertRaises(KeyboardInterrupt):
+                build_firmware.run_process(["fake-command"], timeout=30)
+        terminate.assert_called_once_with(process, timeout=build_firmware.PROCESS_CLEANUP_TIMEOUT)
+
+    def test_interruption_keeps_cleanup_failure_as_an_exception_note(self):
+        class InterruptedProcess:
+            pid = 4246
+
+            def __init__(self):
+                self.stdout = iter(())
+                self.returncode = None
+
+            def wait(self, timeout=None):
+                raise KeyboardInterrupt
+
+        with patch.object(build_firmware.subprocess, "Popen", return_value=InterruptedProcess()), \
+                patch.object(build_firmware, "_terminate_process_tree",
+                             return_value=["cleanup failure"]):
+            with self.assertRaises(KeyboardInterrupt) as caught:
+                build_firmware.run_process(["fake-command"], timeout=30)
+        self.assertIn("Process cleanup failed: cleanup failure", caught.exception.__notes__)
+
+    def test_output_reader_always_signals_end_of_stream(self):
+        class BadCloseOutput:
+            def __iter__(self):
+                return iter(("line\n",))
+
+            def close(self):
+                raise OSError("close failed")
+
+        class ExitedProcess:
+            pid = 4247
+
+            def __init__(self):
+                self.stdout = BadCloseOutput()
+                self.returncode = 0
+
+            def wait(self, timeout=None):
+                return 0
+
+        with patch.object(build_firmware.subprocess, "Popen", return_value=ExitedProcess()):
+            returncode, output = build_firmware.run_process(["fake-command"], timeout=1)
+        self.assertEqual(returncode, 0)
+        self.assertEqual(output, "line\n")
+
+
 class WarningsLayoutAndVersion(unittest.TestCase):
     def test_every_tool_warning_format_is_detected(self):
         reported = [
@@ -152,6 +320,19 @@ class WarningsLayoutAndVersion(unittest.TestCase):
         with patch.object(release, "project_version", side_effect=SystemExit(1)):
             with self.assertRaises(SystemExit):
                 build_firmware.app_version()
+
+    def test_unreadable_output_directory_fails_with_path_and_reason(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = Path(tmp) / "firmware"
+            output = app / "build" / "primary"
+            output.mkdir(parents=True)
+            denied = PermissionError(errno.EACCES, "permission denied", str(output))
+            with patch.object(build_firmware.Path, "iterdir", side_effect=denied):
+                with self.assertRaises(RuntimeError) as caught:
+                    build_firmware.check_output_tree(output, app, set())
+            message = str(caught.exception)
+            self.assertIn(str(output.resolve()), message)
+            self.assertIn("permission denied", message)
 
     def test_layout_guard_protects_the_zephyr_workspace(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -7,6 +7,8 @@ from pathlib import Path
 import queue
 import re
 import shutil
+import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -28,6 +30,7 @@ EXPECTED_ZEPHYR = "4.5.1"
 # prints "CMake Warning at ..." or "CMake Deprecation Warning at ...".
 WARNING_PATTERN = re.compile(
     r"\b(?i:warning):|CMake\s+(?:Deprecation\s+)?Warning|(?<![\w-])Warning\s*\(")
+PROCESS_CLEANUP_TIMEOUT = 5
 
 
 def load_workbench_config(app=APP):
@@ -127,6 +130,7 @@ def checked_project_path(path, root):
 
 
 def protected_roots(zephyr_base=None):
+    """Return workspaces whose contents project tools must never write."""
     roots = set()
     home = os.environ.get("USERPROFILE") or os.environ.get("HOME")
     if home:
@@ -151,14 +155,30 @@ def check_output_path(path, root, protected):
 def check_output_tree(path, root, protected):
     """Check every existing entry below an output root without following links."""
     resolved = check_output_path(path, root, protected)
-    if not resolved.is_dir():
+    try:
+        mode = resolved.stat().st_mode
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        raise RuntimeError(f"Cannot inspect build output directory {resolved}: {exc}") from exc
+    if not stat.S_ISDIR(mode):
         return
     pending = [resolved]
     while pending:
         directory = pending.pop()
-        for entry in directory.iterdir():
+        try:
+            entries = list(directory.iterdir())
+        except OSError as exc:
+            raise RuntimeError(
+                f"Cannot inspect build output directory {directory}: {exc}"
+            ) from exc
+        for entry in entries:
             target = check_output_path(entry, root, protected)
-            if target.is_dir():
+            try:
+                mode = target.stat().st_mode
+            except OSError as exc:
+                raise RuntimeError(f"Cannot inspect build output entry {target}: {exc}") from exc
+            if stat.S_ISDIR(mode):
                 pending.append(target)
 
 
@@ -204,11 +224,62 @@ def build_command(config, build_dir, source_dir, configure=True, pristine="never
     return command
 
 
-def run(command, timeout=600, env=None):
-    print("Running:", subprocess.list2cmdline([str(arg) for arg in command]), flush=True)
+def _kill_process_directly(process, problems):
+    try:
+        process.kill()
+    except OSError as exc:
+        problems.append(f"direct process kill failed: {exc}")
+
+
+def _terminate_process_tree(process, timeout=PROCESS_CLEANUP_TIMEOUT):
+    """Terminate a timed-out process tree and return cleanup failures."""
+    problems = []
+    if os.name == "nt":
+        try:
+            completed = subprocess.run(
+                ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                capture_output=True, timeout=timeout, check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            problems.append(f"taskkill failed: {exc}")
+        else:
+            if completed.returncode != 0:
+                detail = (completed.stderr or b"").decode("utf-8", errors="replace").strip()
+                problems.append(
+                    f"taskkill exited {completed.returncode}" + (f": {detail}" if detail else "")
+                )
+        if problems:
+            _kill_process_directly(process, problems)
+    else:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        except OSError as exc:
+            problems.append(f"process-group kill failed: {exc}")
+            _kill_process_directly(process, problems)
+    try:
+        process.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        problems.append(f"process still running after {timeout}s cleanup wait")
+        _kill_process_directly(process, problems)
+        try:
+            process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            problems.append(f"process did not exit within {timeout}s after direct kill")
+    return problems
+
+
+def run_process(command, timeout=None, env=None, cwd=APP):
+    """Stream command output and return its exit code plus text; kill its process tree on timeout."""
+    args = [str(arg) for arg in command]
+    print("Running:", subprocess.list2cmdline(args), flush=True)
+    options = {}
+    if os.name != "nt":
+        options["start_new_session"] = True
     process = subprocess.Popen(
-        [str(arg) for arg in command], cwd=APP, env=env, stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+        args, cwd=str(cwd), env=env, stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", **options,
     )
     lines = []
     incoming = queue.Queue()
@@ -218,39 +289,65 @@ def run(command, timeout=600, env=None):
             for line in process.stdout:
                 incoming.put(line)
         finally:
-            incoming.put(None)
+            try:
+                close = getattr(process.stdout, "close", None)
+                if close is not None:
+                    close()
+            except OSError:
+                pass
+            finally:
+                incoming.put(None)
 
-    threading.Thread(target=read_output, daemon=True).start()
-    deadline = time.monotonic() + timeout
+    reader = threading.Thread(target=read_output, daemon=True)
+    reader.start()
+    deadline = None if timeout is None else time.monotonic() + timeout
     timed_out = False
     try:
-        while True:
-            if time.monotonic() >= deadline:
-                timed_out = True
-                break
-            try:
-                line = incoming.get(timeout=0.1)
-            except queue.Empty:
-                continue
-            if line is None:
-                break
-            lines.append(line)
-            print(line, end="", flush=True)
-        if not timed_out:
-            process.wait(timeout=max(1, deadline - time.monotonic()))
-    except subprocess.TimeoutExpired:
-        timed_out = True
+        try:
+            while True:
+                wait = 0.1
+                if deadline is not None:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        timed_out = True
+                        break
+                    wait = min(wait, remaining)
+                try:
+                    line = incoming.get(timeout=wait)
+                except queue.Empty:
+                    continue
+                if line is None:
+                    break
+                lines.append(line)
+                print(line, end="", flush=True)
+            if not timed_out:
+                if deadline is None:
+                    process.wait()
+                else:
+                    process.wait(timeout=max(0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            timed_out = True
+    except BaseException as exc:
+        problems = _terminate_process_tree(process, timeout=PROCESS_CLEANUP_TIMEOUT)
+        reader.join(timeout=1)
+        if problems and hasattr(exc, "add_note"):
+            exc.add_note("Process cleanup failed: " + "; ".join(problems))
+        raise
     if timed_out:
-        if os.name == "nt":
-            subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"],
-                           capture_output=True, check=False)
-        else:
-            process.kill()
-        process.wait()
-        raise RuntimeError(f"Timed out after {timeout}s: {command[0]}") from None
-    output = "".join(lines)
-    if process.returncode != 0:
-        raise RuntimeError(f"Command failed ({process.returncode}): {command[0]}")
+        problems = _terminate_process_tree(process, timeout=PROCESS_CLEANUP_TIMEOUT)
+        reader.join(timeout=1)
+        message = f"Timed out after {timeout}s: {args[0]}"
+        if problems:
+            message += "; cleanup failed: " + "; ".join(problems)
+        raise RuntimeError(message)
+    return process.returncode, "".join(lines)
+
+
+def run(command, timeout=600, env=None):
+    """Run a bounded build command and return its captured output when it succeeds."""
+    returncode, output = run_process(command, timeout=timeout, env=env, cwd=APP)
+    if returncode != 0:
+        raise RuntimeError(f"Command failed ({returncode}): {command[0]}")
     return output
 
 
