@@ -7,12 +7,17 @@ from pathlib import Path
 import queue
 import re
 import shutil
+import signal
+import stat
 import subprocess
 import sys
 import threading
 import time
 
-import release
+if __package__:
+    from . import release
+else:
+    import release
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,7 +29,8 @@ EXPECTED_ZEPHYR = "4.5.1"
 # "file:line:column: warning:", dtc prints "Warning (check_name): ..." and CMake
 # prints "CMake Warning at ..." or "CMake Deprecation Warning at ...".
 WARNING_PATTERN = re.compile(
-    r"\bwarning:|CMake\s+(?:Deprecation\s+)?Warning|(?<![\w-])Warning\s*\(")
+    r"\b(?i:warning):|CMake\s+(?:Deprecation\s+)?Warning|(?<![\w-])Warning\s*\(")
+PROCESS_CLEANUP_TIMEOUT = 5
 
 
 def load_workbench_config(app=APP):
@@ -63,6 +69,17 @@ def west_workspace(zephyr_base):
     return None
 
 
+def resolve_readonly_root(zephyr_base):
+    override = os.environ.get("BIANLIU_READONLY_ROOT")
+    if override is not None:
+        return Path(override).resolve()
+    zephyr_root = Path(zephyr_base).resolve()
+    workspace = west_workspace(zephyr_root)
+    if workspace is not None:
+        return workspace.parent
+    return zephyr_root.parents[1]
+
+
 def build_env(zephyr_base, sdk):
     env = os.environ.copy()
     zephyr_root = Path(zephyr_base).resolve()
@@ -93,26 +110,103 @@ def find_warnings(output):
     return [line for line in output.splitlines() if WARNING_PATTERN.search(line)]
 
 
-def check_layout(zephyr_base, app=APP, readonly_root=None):
-    """Refuse a layout that puts the application, its build tree or Zephyr itself
-    inside the protected area: BIANLIU_READONLY_ROOT if given, otherwise the west
-    workspace that owns zephyr_base, otherwise zephyr_base itself."""
+def checked_project_path(path, root):
+    """Check original components before resolving links, including links back into root."""
+    path = Path(path).absolute()
+    root = Path(root).absolute()
+    if not path.is_relative_to(root) or path == root:
+        raise RuntimeError(f"Expected a path below {root}: {path}")
+    relative = path.relative_to(root)
+    current = root
+    for part in relative.parts:
+        current /= part
+        if part == ".." or current.is_symlink() or (
+                hasattr(os.path, "isjunction") and os.path.isjunction(current)):
+            raise RuntimeError(f"Refusing redirected path: {current}")
+    resolved = path.resolve()
+    if resolved != root.resolve() / relative:
+        raise RuntimeError(f"Unexpected resolved path: {path} -> {resolved}")
+    return resolved
+
+
+def protected_roots(zephyr_base=None):
+    """Return workspaces whose contents project tools must never write."""
+    roots = set()
+    home = os.environ.get("USERPROFILE") or os.environ.get("HOME")
+    if home:
+        roots.add((Path(home) / "zephyr_workspace").resolve())
+    if os.environ.get("BIANLIU_READONLY_ROOT"):
+        roots.add(Path(os.environ["BIANLIU_READONLY_ROOT"]).resolve())
+    if zephyr_base:
+        base = Path(zephyr_base).resolve()
+        if len(base.parents) < 2:
+            raise RuntimeError(f"Invalid Zephyr source layout: {base}")
+        roots.update((resolve_readonly_root(base), base.parents[1], west_workspace(base) or base))
+    return roots
+
+
+def check_output_path(path, root, protected):
+    target = checked_project_path(path, root)
+    if any(target.is_relative_to(p) or p.is_relative_to(target) for p in protected):
+        raise RuntimeError(f"Build output overlaps a read-only workspace: {target}")
+    return target
+
+
+def check_output_tree(path, root, protected):
+    """Check every existing entry below an output root without following links."""
+    resolved = check_output_path(path, root, protected)
+    try:
+        mode = resolved.stat().st_mode
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        raise RuntimeError(f"Cannot inspect build output directory {resolved}: {exc}") from exc
+    if not stat.S_ISDIR(mode):
+        return
+    pending = [resolved]
+    while pending:
+        directory = pending.pop()
+        try:
+            entries = list(directory.iterdir())
+        except OSError as exc:
+            raise RuntimeError(
+                f"Cannot inspect build output directory {directory}: {exc}"
+            ) from exc
+        for entry in entries:
+            target = check_output_path(entry, root, protected)
+            try:
+                mode = target.stat().st_mode
+            except OSError as exc:
+                raise RuntimeError(f"Cannot inspect build output entry {target}: {exc}") from exc
+            if stat.S_ISDIR(mode):
+                pending.append(target)
+
+
+def validate_layout(zephyr_base, app=APP, readonly_root=None, outputs=()):
+    """Keep the application and its outputs outside all protected workspaces."""
     zephyr_base = Path(zephyr_base).resolve()
-    app = Path(app).resolve()
-    root = readonly_root or os.environ.get("BIANLIU_READONLY_ROOT")
-    protected = Path(root).resolve() if root else (west_workspace(zephyr_base) or zephyr_base)
-    if app.is_relative_to(protected) or zephyr_base.is_relative_to(app):
+    resolved_app = Path(app).resolve()
+    protected = protected_roots(zephyr_base)
+    if readonly_root:
+        protected.add(Path(readonly_root).resolve())
+    if zephyr_base.is_relative_to(resolved_app) or any(
+            resolved_app.is_relative_to(root) for root in protected):
         raise RuntimeError("Application/build must be outside the read-only Zephyr workspace")
+    for output in outputs:
+        check_output_path(output, app, protected)
 
 
-def cached_board(build_dir):
+def cached_settings(build_dir):
     cache = Path(build_dir) / "CMakeCache.txt"
     if not cache.is_file():
-        return ""
+        return {}
+    settings = {}
     for line in cache.read_text(encoding="utf-8", errors="replace").splitlines():
-        if line.startswith("BOARD:STRING="):
-            return line.split("=", 1)[1].strip()
-    return ""
+        key, sep, value = line.partition("=")
+        name = key.partition(":")[0]
+        if sep and name in ("BOARD", "USER_CACHE_DIR", "ZEPHYR_TOOLCHAIN_CAPABILITY_CACHE_DIR"):
+            settings[name] = value.strip()
+    return settings
 
 
 def build_command(config, build_dir, source_dir, configure=True, pristine="never"):
@@ -130,11 +224,62 @@ def build_command(config, build_dir, source_dir, configure=True, pristine="never
     return command
 
 
-def run(command, timeout=600, env=None):
-    print("Running:", subprocess.list2cmdline([str(arg) for arg in command]), flush=True)
+def _kill_process_directly(process, problems):
+    try:
+        process.kill()
+    except OSError as exc:
+        problems.append(f"direct process kill failed: {exc}")
+
+
+def _terminate_process_tree(process, timeout=PROCESS_CLEANUP_TIMEOUT):
+    """Terminate a timed-out process tree and return cleanup failures."""
+    problems = []
+    if os.name == "nt":
+        try:
+            completed = subprocess.run(
+                ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                capture_output=True, timeout=timeout, check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            problems.append(f"taskkill failed: {exc}")
+        else:
+            if completed.returncode != 0:
+                detail = (completed.stderr or b"").decode("utf-8", errors="replace").strip()
+                problems.append(
+                    f"taskkill exited {completed.returncode}" + (f": {detail}" if detail else "")
+                )
+        if problems:
+            _kill_process_directly(process, problems)
+    else:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        except OSError as exc:
+            problems.append(f"process-group kill failed: {exc}")
+            _kill_process_directly(process, problems)
+    try:
+        process.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        problems.append(f"process still running after {timeout}s cleanup wait")
+        _kill_process_directly(process, problems)
+        try:
+            process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            problems.append(f"process did not exit within {timeout}s after direct kill")
+    return problems
+
+
+def run_process(command, timeout=None, env=None, cwd=APP):
+    """Stream command output and return its exit code plus text; kill its process tree on timeout."""
+    args = [str(arg) for arg in command]
+    print("Running:", subprocess.list2cmdline(args), flush=True)
+    options = {}
+    if os.name != "nt":
+        options["start_new_session"] = True
     process = subprocess.Popen(
-        [str(arg) for arg in command], cwd=APP, env=env, stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+        args, cwd=str(cwd), env=env, stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", **options,
     )
     lines = []
     incoming = queue.Queue()
@@ -144,39 +289,65 @@ def run(command, timeout=600, env=None):
             for line in process.stdout:
                 incoming.put(line)
         finally:
-            incoming.put(None)
+            try:
+                close = getattr(process.stdout, "close", None)
+                if close is not None:
+                    close()
+            except OSError:
+                pass
+            finally:
+                incoming.put(None)
 
-    threading.Thread(target=read_output, daemon=True).start()
-    deadline = time.monotonic() + timeout
+    reader = threading.Thread(target=read_output, daemon=True)
+    reader.start()
+    deadline = None if timeout is None else time.monotonic() + timeout
     timed_out = False
     try:
-        while True:
-            if time.monotonic() >= deadline:
-                timed_out = True
-                break
-            try:
-                line = incoming.get(timeout=0.1)
-            except queue.Empty:
-                continue
-            if line is None:
-                break
-            lines.append(line)
-            print(line, end="", flush=True)
-        if not timed_out:
-            process.wait(timeout=max(1, deadline - time.monotonic()))
-    except subprocess.TimeoutExpired:
-        timed_out = True
+        try:
+            while True:
+                wait = 0.1
+                if deadline is not None:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        timed_out = True
+                        break
+                    wait = min(wait, remaining)
+                try:
+                    line = incoming.get(timeout=wait)
+                except queue.Empty:
+                    continue
+                if line is None:
+                    break
+                lines.append(line)
+                print(line, end="", flush=True)
+            if not timed_out:
+                if deadline is None:
+                    process.wait()
+                else:
+                    process.wait(timeout=max(0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            timed_out = True
+    except BaseException as exc:
+        problems = _terminate_process_tree(process, timeout=PROCESS_CLEANUP_TIMEOUT)
+        reader.join(timeout=1)
+        if problems and hasattr(exc, "add_note"):
+            exc.add_note("Process cleanup failed: " + "; ".join(problems))
+        raise
     if timed_out:
-        if os.name == "nt":
-            subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"],
-                           capture_output=True, check=False)
-        else:
-            process.kill()
-        process.wait()
-        raise RuntimeError(f"Timed out after {timeout}s: {command[0]}") from None
-    output = "".join(lines)
-    if process.returncode != 0:
-        raise RuntimeError(f"Command failed ({process.returncode}): {command[0]}")
+        problems = _terminate_process_tree(process, timeout=PROCESS_CLEANUP_TIMEOUT)
+        reader.join(timeout=1)
+        message = f"Timed out after {timeout}s: {args[0]}"
+        if problems:
+            message += "; cleanup failed: " + "; ".join(problems)
+        raise RuntimeError(message)
+    return process.returncode, "".join(lines)
+
+
+def run(command, timeout=600, env=None):
+    """Run a bounded build command and return its captured output when it succeeds."""
+    returncode, output = run_process(command, timeout=timeout, env=env, cwd=APP)
+    if returncode != 0:
+        raise RuntimeError(f"Command failed ({returncode}): {command[0]}")
     return output
 
 
@@ -199,16 +370,34 @@ def app_version():
 
 
 def build_firmware(zephyr_base, sdk):
-    config = load_workbench_config()
+    checked_project_path(APP, ROOT)
+    config = load_workbench_config(APP)
+    if Path(config["name"]).name != config["name"] or config["name"] == "..":
+        raise RuntimeError(f"Invalid Workbench build configuration name: {config['name']}")
     build_dir = APP / "build" / config["name"]
     cache = build_dir / "CMakeCache.txt"
+    image = build_dir / "zephyr"
+    default_cache = APP / "build" / "workbench-cache"
+    validate_layout(zephyr_base, app=APP, outputs=(build_dir, cache, image, default_cache))
     configure = not cache.is_file()
     pristine = "never"
-    if not configure:
-        existing_board = cached_board(build_dir)
-        if existing_board and existing_board != config["board"]:
-            configure = True
-            pristine = "always"
+    settings = cached_settings(build_dir)
+    if settings.get("BOARD") and settings["BOARD"] != config["board"]:
+        configure = True
+        pristine = "always"
+        settings = {}
+    # CMake keeps explicit cache locations across incremental builds.
+    user_cache = Path(settings.get("USER_CACHE_DIR", default_cache))
+    capability_cache = Path(settings.get("ZEPHYR_TOOLCHAIN_CAPABILITY_CACHE_DIR",
+                                         user_cache / "ToolchainCapabilityDatabase"))
+    protected = protected_roots(zephyr_base)
+    for directory in (user_cache, capability_cache):
+        if not directory.is_absolute():
+            raise RuntimeError(f"Expected absolute CMake cache path: {directory}")
+        check_output_path(directory, APP / "build", protected)
+    check_output_tree(build_dir, APP, protected)
+    for directory in (user_cache, capability_cache):
+        check_output_tree(directory, APP / "build", protected)
     command = build_command(config, build_dir, APP, configure=configure, pristine=pristine)
     command[0] = west_executable()
     env = build_env(zephyr_base, sdk)
@@ -218,7 +407,6 @@ def build_firmware(zephyr_base, sdk):
         raise RuntimeError(
             f"Build emitted {len(warnings)} warning line(s); inspect the output above. "
             f"First: {warnings[0].strip()}")
-    image = build_dir / "zephyr"
     size_output = run([size_tool_for(sdk), image / "zephyr.elf"], env=env)
     numbers = re.search(r"^\s*(\d+)\s+(\d+)\s+(\d+)\s+\d+\s+[0-9a-f]+\s+", size_output, re.M)
     if numbers is None:
@@ -245,7 +433,7 @@ def main():
     parser.add_argument("--zephyr-base", type=Path, required=True)
     parser.add_argument("--sdk", type=Path, required=True)
     args = parser.parse_args()
-    check_layout(args.zephyr_base)
+    validate_layout(args.zephyr_base)
     if (args.zephyr_base / "VERSION").read_text(encoding="utf-8").splitlines()[:3] != [
         "VERSION_MAJOR = 4", "VERSION_MINOR = 5", "PATCHLEVEL = 1",
     ]:

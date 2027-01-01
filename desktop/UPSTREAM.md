@@ -8,6 +8,8 @@
 - 存放路径：`third_party/ElaWidgetTools`
 - 许可证：MIT（见 `third_party/ElaWidgetTools/LICENSE`）
 
+`desktop/` 下除 `third_party/` 内第三方组件外的自有源码采用 GPL-3.0-or-later；当前 `third_party/ElaWidgetTools/` 以上游 MIT License 为主，个别文件（如 `qt6.natvis`）保留上游自身许可声明。
+
 ## 引入说明
 
 - 已清空原 `FluentHMI-Studio` 相关源码、第三方库、示例与资源文件。

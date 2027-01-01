@@ -1,6 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 name: Build and release
 
-# Files no job reads are skipped; tag pushes always run.
 on:
   push:
     branches: [main]
@@ -13,15 +13,13 @@ on:
 permissions:
   contents: read
 
-# Pull requests replace their own superseded run; main and tag runs are never cancelled
-# halfway, so a release cannot be interrupted while uploading.
 concurrency:
   group: build-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   QT_VERSION: "6.12.0"
-  # Pinned to a commit instead of the moving git HEAD.
+  # Pin the installer source instead of following the repository's moving HEAD.
   AQT_SOURCE: "git+https://github.com/miurahr/aqtinstall.git@4c759852b1108cc801d8e24979136b895b5155d4"
 
 jobs:
@@ -40,7 +38,7 @@ jobs:
         run: python -B tools/dev.py test
 
   firmware:
-    name: Firmware build and tests
+    name: Firmware build
     needs: tools
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -54,7 +52,7 @@ jobs:
       - name: Install build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake ninja-build wget xz-utils
+          sudo apt-get install -y --no-install-recommends cmake ninja-build wget xz-utils device-tree-compiler
       - name: Initialize Zephyr 4.5.1 workspace
         # Zephyr's Python requirements come first: west update imports them.
         run: |
@@ -72,6 +70,21 @@ jobs:
           west update --narrow -o=--depth=1
           west zephyr-export
           echo "BIANLIU_ZEPHYR_BASE=$(pwd)/$zephyr_dir" >> "$GITHUB_ENV"
+      - name: Run message, router and startup Ztests
+        shell: bash
+        env:
+          ZEPHYR_TOOLCHAIN_VARIANT: host
+        run: |
+          cd "$RUNNER_TEMP/zephyr_ws"
+          for module in message router startup; do
+            echo "::group::Ztest $module"
+            build_dir="$GITHUB_WORKSPACE/build/ztest/$module"
+            west build -b native_sim/native/64 -d "$build_dir" "$GITHUB_WORKSPACE/tests/$module"
+            timeout 60s "$build_dir/zephyr/zephyr.exe" 2>&1 | tee "$build_dir/ztest.log"
+            grep -q 'PASS - test_' "$build_dir/ztest.log"
+            grep -q 'PROJECT EXECUTION SUCCESSFUL' "$build_dir/ztest.log"
+            echo "::endgroup::"
+          done
       - name: Install Zephyr SDK 1.0.1 with verified checksums
         # Every archive is checked against the release's sha256.sum before it is used;
         # setup.sh itself downloads without verification, so it only registers what is
@@ -106,11 +119,27 @@ jobs:
           # shutil.which() and, finding none, only builds the tests while still
           # exiting 0.
           echo "$qemu_bin" >> "$GITHUB_PATH"
+      - name: Run Twister module tests
+        run: |
+          cd "$RUNNER_TEMP/zephyr_ws"
+          zephyr_base="$(pwd)/$(west config manifest.path)"
+          cd "$GITHUB_WORKSPACE"
+          export BIANLIU_ZEPHYR_BASE="$zephyr_base"
+          export BIANLIU_SDK_ROOT="$RUNNER_TEMP/zephyr-sdk-1.0.1"
+          export PATH="$BIANLIU_SDK_ROOT/hosttools/sysroots/x86_64-pokysdk-linux/usr/bin:$PATH"
+          test -x "$BIANLIU_SDK_ROOT/hosttools/sysroots/x86_64-pokysdk-linux/usr/bin/qemu-system-i386"
+          python -B tools/dev.py test-firmware
       - name: Build firmware
         run: python -B tools/dev.py firmware
-      - name: Run firmware unit tests under QEMU
-        run: python -B tools/dev.py test-firmware
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - name: Check firmware cache and stack diagnostics
+        shell: bash
+        run: |
+          build_dir="firmware/build/primary"
+          grep -Fx "USER_CACHE_DIR:PATH=$GITHUB_WORKSPACE/firmware/build/workbench-cache" "$build_dir/CMakeCache.txt"
+          for option in ARM_MPU HW_STACK_PROTECTION KERNEL_THREAD_SHELL_STACKS; do
+            grep -Fx "CONFIG_${option}=y" "$build_dir/zephyr/.config"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: firmware-build
           path: |
@@ -118,7 +147,7 @@ jobs:
             firmware/build/primary/zephyr/zephyr.hex
             firmware/build/primary/zephyr/zephyr.bin
           if-no-files-found: error
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ztest-reports
           path: |
@@ -150,8 +179,6 @@ jobs:
           aqtsource: ${{ env.AQT_SOURCE }}
           modules: qtserialport
           cache: true
-      # The same presets tools/dev.py uses locally, so CI configures desktop/ exactly as a
-      # developer does; the presets enable the test suite.
       - name: Configure desktop
         working-directory: desktop
         run: cmake --preset release
@@ -164,7 +191,7 @@ jobs:
   release:
     name: Draft GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: firmware
+    needs: [firmware, desktop]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
