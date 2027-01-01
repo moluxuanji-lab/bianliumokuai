@@ -5,11 +5,17 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT / "tools") not in sys.path:
+    sys.path.insert(0, str(ROOT / "tools"))
+import dev
+
+
 PROJECT_LICENSE = "GPL-3.0-or-later"
 SPDX_LINE = re.compile(r"SPDX-License-Identifier:\s*GPL-3\.0-or-later")
 OWN_ROOTS = ("firmware", ".github", "tests", "tools", "prototype", "desktop")
@@ -285,6 +291,17 @@ class RepositoryContract(unittest.TestCase):
         self.assertIn('west build -b native_sim/native/64 -d "$build_dir" "$GITHUB_WORKSPACE/tests/$module"', firmware)
         self.assertIn('timeout 60s "$build_dir/zephyr/zephyr.exe"', firmware)
         self.assertIn("PROJECT EXECUTION SUCCESSFUL", firmware)
+        self.assertIn("x86_64-zephyr-elf", firmware)
+        self.assertIn("tools/dev.py test-firmware", firmware)
+        self.assertIn(
+            "hosttools/sysroots/x86_64-pokysdk-linux/usr/bin/qemu-system-i386",
+            firmware,
+        )
+        sdk = firmware.index("Install Zephyr SDK 1.0.1")
+        twister = firmware.index("Run Twister module tests")
+        build = firmware.index("Build firmware")
+        self.assertLess(sdk, twister)
+        self.assertLess(twister, build)
         self.assertNotIn("continue-on-error: true", firmware)
 
     def test_zephyr_dependencies_installed_before_export(self):
@@ -307,6 +324,25 @@ class RepositoryContract(unittest.TestCase):
         for expected in EXPECTED_LICENSED_SOURCES:
             self.assertIn(expected, tracked)
         self.assertEqual(license_violations(ROOT), [])
+
+    def test_zephyr_tests_are_discoverable_and_keep_caches_in_the_project(self):
+        self.assertEqual(
+            dev.FIRMWARE_TEST_SUITES,
+            ("tests/message", "tests/router", "tests/startup"),
+        )
+        self.assertEqual(
+            dev.FIRMWARE_TEST_SCENARIOS,
+            ("bianliu_comm.message", "bianliu_comm.router", "bianliu_comm.startup"),
+        )
+        for suite, scenario in zip(dev.FIRMWARE_TEST_SUITES, dev.FIRMWARE_TEST_SCENARIOS):
+            with self.subTest(suite=suite):
+                declaration = self.read(f"{suite}/tests.yaml")
+                self.assertIn(f"{scenario}:", declaration)
+                self.assertIn("qemu_x86", declaration)
+                cmake = self.read(f"{suite}/CMakeLists.txt")
+                self.assertIn("USER_CACHE_DIR", cmake)
+                self.assertIn("build/test-cache", cmake)
+        self.assertIn("tools/dev.py test-firmware", self.read("tests/README.md"))
 
     def test_license_policy_matches_repository_files(self):
         license_text = self.read("LICENSE")

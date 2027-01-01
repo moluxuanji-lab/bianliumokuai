@@ -470,7 +470,7 @@ class LocalToolsAndEntryPoints(unittest.TestCase):
         tools = {"zephyrBase": str(workspace / "zephyr"), "sdk": str(root / "sdk"),
                  "zephyrVersion": dev.EXPECTED_ZEPHYR}
         arguments = [
-            "twister", "-T", "tests/message", "-T", "tests/router",
+            "twister", "-T", "tests/message", "-T", "tests/router", "-T", "tests/startup",
             "-p", "qemu_x86", "--outdir", "build/twister-out", "--short-build-path",
             "-x", f"USER_CACHE_DIR:PATH={dev.ROOT.as_posix()}/build/test-cache",
         ]
@@ -592,8 +592,7 @@ class LocalToolsAndEntryPoints(unittest.TestCase):
         built_only = [("test_case", "not run", "Test was built only")]
         with tempfile.TemporaryDirectory() as tmp:
             report = self.write_twister_report(Path(tmp) / "twister.json", {
-                "bianliu_comm.message": ("not run", built_only),
-                "bianliu_comm.router": ("not run", built_only),
+                name: ("not run", built_only) for name in dev.FIRMWARE_TEST_SCENARIOS
             })
             with self.assertRaises(SystemExit) as stop:
                 dev.verify_twister_report(report)
@@ -609,12 +608,16 @@ class LocalToolsAndEntryPoints(unittest.TestCase):
             })
             with self.assertRaises(SystemExit) as stop:
                 dev.verify_twister_report(report)
-            self.assertIn("expected suites ['bianliu_comm.message', 'bianliu_comm.router']",
-                          stop.exception.code)
+            self.assertIn(
+                "expected suites ['bianliu_comm.message', 'bianliu_comm.router', "
+                "'bianliu_comm.startup']",
+                stop.exception.code,
+            )
 
             report = self.write_twister_report(Path(tmp) / "twister.json", {
                 "bianliu_comm.message": ("passed", passed),
                 "bianliu_comm.router": ("failed", passed + [("bad_case", "failed", "assertion")]),
+                "bianliu_comm.startup": ("passed", passed),
             })
             with self.assertRaises(SystemExit) as stop:
                 dev.verify_twister_report(report)
@@ -630,8 +633,7 @@ class LocalToolsAndEntryPoints(unittest.TestCase):
         passed = [("test_a", "passed", None), ("test_b", "passed", None)]
         with tempfile.TemporaryDirectory() as tmp:
             report = self.write_twister_report(Path(tmp) / "twister.json", {
-                "bianliu_comm.message": ("passed", passed),
-                "bianliu_comm.router": ("passed", passed),
+                name: ("passed", passed) for name in dev.FIRMWARE_TEST_SCENARIOS
             })
             self.assertIsNone(dev.verify_twister_report(report))
 
@@ -678,7 +680,7 @@ class LocalToolsAndEntryPoints(unittest.TestCase):
             self.assertEqual(dev.run_with_west(tools, ["twister"], timeout=43), 0)
         self.assertEqual(run.call_args.kwargs["timeout"], 43)
 
-    def test_windows_twister_uses_sdk_qemu_and_mingw_as_path_fallbacks(self):
+    def test_windows_twister_prepends_matching_qemu_and_mingw_runtime(self):
         with tempfile.TemporaryDirectory() as tmp:
             sdk = Path(tmp) / "sdk"
             qemu = sdk / "hosttools/qemu"
@@ -690,25 +692,70 @@ class LocalToolsAndEntryPoints(unittest.TestCase):
                 original = os.environ["PATH"]
                 dev.run_with_west(tools, ["twister"])
                 self.assertEqual(run.call_args.kwargs["env"]["PATH"],
-                                 os.pathsep.join([original, str(qemu), tools["mingw"]]))
+                                 os.pathsep.join([str(qemu), tools["mingw"], original]))
                 self.assertEqual(os.environ["PATH"], original)
 
-    @unittest.skipUnless(os.name == "nt", "requires Windows PowerShell")
-    def test_west_sees_selected_tools_after_script_overrides(self):
+    def test_windows_env_activation_keeps_qemu_and_mingw_runtime_first(self):
         with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            qemu = root / "sdk/hosttools/qemu"
+            qemu.mkdir(parents=True)
+            (qemu / "qemu-system-i386.exe").touch()
+            script = root / "env.ps1"
+            script.write_text("# test activation\n", encoding="utf-8")
+            tools = {
+                "envScript": str(script),
+                "zephyrBase": tmp,
+                "sdk": str(root / "sdk"),
+                "mingw": str(root / "mingw"),
+            }
+            with patch.object(dev, "IS_WINDOWS", True), \
+                    patch.object(dev, "run", return_value=0) as run:
+                self.assertEqual(dev.run_with_west(tools, ["twister"]), 0)
+            runtime = os.pathsep.join([str(qemu), tools["mingw"]])
+            command = run.call_args.args[0][-1]
+            self.assertIn(
+                f"$env:PATH={dev.powershell_quote(runtime)} + "
+                "[IO.Path]::PathSeparator + $env:PATH;",
+                command,
+            )
+            self.assertTrue(command.endswith("west 'twister'"))
+
+    @unittest.skipUnless(os.name == "nt", "requires Windows PowerShell")
+    def test_west_sees_selected_tools_and_path_after_script_overrides(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sdk = root / "sdk"
+            qemu = sdk / "hosttools/qemu"
+            qemu.mkdir(parents=True)
+            (qemu / "qemu-system-i386.exe").touch()
+            mingw = root / "mingw"
+            mingw.mkdir()
             script = Path(tmp) / "site setup.ps1"
             script.write_text(
                 "Set-Location -LiteralPath $PSScriptRoot\n"
                 "$env:ZEPHYR_BASE='wrong'\n$env:ZEPHYR_SDK_INSTALL_DIR='wrong'\n"
                 "$env:ZEPHYR_TOOLCHAIN_VARIANT='host'\n"
+                "$env:PYTHONDONTWRITEBYTECODE='0'\n$env:GIT_OPTIONAL_LOCKS='1'\n"
+                f"$env:PATH={dev.powershell_quote(root / 'wrong-path')}\n"
                 "function west {\n"
                 f"  if ((Get-Location).Path -ne {dev.powershell_quote(dev.ROOT)}) {{ exit 43 }}\n"
                 "  if ($env:ZEPHYR_BASE -ne \"C:/dev's base\" -or "
-                "$env:ZEPHYR_SDK_INSTALL_DIR -ne 'C:/chosen sdk' -or "
-                "$env:ZEPHYR_TOOLCHAIN_VARIANT -ne 'zephyr') { exit 42 }\n"
+                f"$env:ZEPHYR_SDK_INSTALL_DIR -ne {dev.powershell_quote(sdk.as_posix())} -or "
+                "$env:ZEPHYR_TOOLCHAIN_VARIANT -ne 'zephyr' -or "
+                "$env:PYTHONDONTWRITEBYTECODE -ne '1' -or "
+                "$env:GIT_OPTIONAL_LOCKS -ne '0') { exit 42 }\n"
+                "  $parts = $env:PATH -split [IO.Path]::PathSeparator\n"
+                "  if ($parts.Count -lt 2 -or "
+                f"$parts[0] -ne {dev.powershell_quote(qemu)} -or "
+                f"$parts[1] -ne {dev.powershell_quote(mingw)}) {{ exit 44 }}\n"
                 "}\n", encoding="utf-8")
-            tools = {"envScript": str(script), "zephyrBase": "C:/dev's base",
-                     "sdk": "C:/chosen sdk"}
+            tools = {
+                "envScript": str(script),
+                "zephyrBase": "C:/dev's base",
+                "sdk": str(sdk),
+                "mingw": str(mingw),
+            }
             self.assertEqual(dev.run_with_west(tools, ["twister"]), 0)
 
     def test_west_is_required_without_an_environment_script(self):

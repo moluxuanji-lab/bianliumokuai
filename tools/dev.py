@@ -26,9 +26,13 @@ EXPECTED_ZEPHYR = "4.5.1"
 QT_VERSION = "6.12.0"
 DESKTOP_PROFILES = {"Debug": "debug", "Release": "release"}
 DESKTOP_ACTIONS = {"desktop", "desktop-rebuild", "desktop-clean", "desktop-test"}
-FIRMWARE_TEST_SUITES = ("tests/message", "tests/router")
-# Twister scenario names expected from the message and router suites under tests/.
-FIRMWARE_TEST_SCENARIOS = ("bianliu_comm.message", "bianliu_comm.router")
+FIRMWARE_TEST_SUITES = ("tests/message", "tests/router", "tests/startup")
+# Twister scenario names expected from the module suites under tests/.
+FIRMWARE_TEST_SCENARIOS = (
+    "bianliu_comm.message",
+    "bianliu_comm.router",
+    "bianliu_comm.startup",
+)
 FIRMWARE_TEST_PLATFORM = "qemu_x86"
 # Measured on Windows: twister drained the QEMU console at roughly 60 B/s; see test_firmware().
 WINDOWS_TEST_TIMEOUT_MULTIPLIER = 6
@@ -195,21 +199,29 @@ def run_with_west(tools, west_arguments, timeout=None):
     execution-policy override applies to this one powershell.exe process only.
     """
     env = firmware_env(tools)
+    windows_runtime_path = ""
     if IS_WINDOWS:
-        # The SDK's QEMU DLLs may depend on the MinGW runtime. Keep existing PATH
-        # entries first and append these only as fallbacks for the test process.
+        # QEMU must load its matching MinGW runtime before unrelated DLL copies
+        # from other entries already on PATH.
         qemu = Path(tools["sdk"]) / "hosttools" / "qemu"
         if (qemu / "qemu-system-i386.exe").is_file():
             extra = [str(qemu)]
             if tools.get("mingw"):
                 extra.append(tools["mingw"])
-            env["PATH"] = os.pathsep.join([env.get("PATH", ""), *extra])
+            windows_runtime_path = os.pathsep.join(extra)
+            env["PATH"] = os.pathsep.join([windows_runtime_path, env.get("PATH", "")])
     if IS_WINDOWS and tools.get("envScript"):
         code = f". {powershell_quote(tools['envScript'])} | Out-Null; "
         # The activation script may select its own SDK. Restore the validated choices.
         for key in ("ZEPHYR_BASE", "ZEPHYR_SDK_INSTALL_DIR", "ZEPHYR_TOOLCHAIN_VARIANT",
                     "PYTHONDONTWRITEBYTECODE", "GIT_OPTIONAL_LOCKS"):
             code += f"$env:{key}={powershell_quote(env[key])}; "
+        if windows_runtime_path:
+            # The activation script rewrites PATH, so put QEMU and its runtime first again.
+            code += (
+                f"$env:PATH={powershell_quote(windows_runtime_path)} + "
+                "[IO.Path]::PathSeparator + $env:PATH; "
+            )
         code += f"Set-Location -LiteralPath {powershell_quote(ROOT)} -ErrorAction Stop; "
         code += "west " + " ".join(powershell_quote(arg) for arg in west_arguments)
         return run(
@@ -328,7 +340,7 @@ def report_stamp(path):
 
 
 def test_firmware(tools):
-    """Run the message and router suites with Twister under QEMU."""
+    """Run the module suites with Twister under QEMU."""
     check_zephyr_version(tools)
     need(tools, "sdk")
     outdir = ROOT / "build" / "twister-out"
