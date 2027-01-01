@@ -145,6 +145,21 @@ def check_output_path(path, root, protected):
     target = checked_project_path(path, root)
     if any(target.is_relative_to(p) or p.is_relative_to(target) for p in protected):
         raise RuntimeError(f"Build output overlaps a read-only workspace: {target}")
+    return target
+
+
+def check_output_tree(path, root, protected):
+    """Check every existing entry below an output root without following links."""
+    resolved = check_output_path(path, root, protected)
+    if not resolved.is_dir():
+        return
+    pending = [resolved]
+    while pending:
+        directory = pending.pop()
+        for entry in directory.iterdir():
+            target = check_output_path(entry, root, protected)
+            if target.is_dir():
+                pending.append(target)
 
 
 def validate_layout(zephyr_base, app=APP, readonly_root=None, outputs=()):
@@ -283,6 +298,9 @@ def build_firmware(zephyr_base, sdk):
         if not directory.is_absolute():
             raise RuntimeError(f"Expected absolute CMake cache path: {directory}")
         check_output_path(directory, APP / "build", protected)
+    check_output_tree(build_dir, APP, protected)
+    for directory in (user_cache, capability_cache):
+        check_output_tree(directory, APP / "build", protected)
     command = build_command(config, build_dir, APP, configure=configure, pristine=pristine)
     command[0] = west_executable()
     env = build_env(zephyr_base, sdk)

@@ -63,11 +63,12 @@ def zephyr_version(zephyr_base):
     return ".".join(values.get(key, "") for key in ("VERSION_MAJOR", "VERSION_MINOR", "PATCHLEVEL"))
 
 
-def tool_paths():
+def tool_paths(root=None):
     """Resolve shared defaults and optional machine overrides relative to the project."""
+    root = Path(ROOT if root is None else root)
     paths = {}
     for name in (".bianliu.json", ".bianliu.local.json"):
-        config = ROOT / name
+        config = root / name
         if not config.is_file():
             continue
         try:
@@ -79,19 +80,26 @@ def tool_paths():
         for key, value in values.items():
             if not isinstance(value, str):
                 raise SystemExit(f"{config}: expected a path string for {key}")
-            paths[key] = ROOT / os.path.expanduser(value) if value else None
+            paths[key] = root / os.path.expanduser(value) if value else None
     return paths
+
+
+def resolve_zephyr_base(paths=None, root=None):
+    """Resolve the configured Zephyr source without requiring other installed tools."""
+    if paths is None:
+        paths = tool_paths(root)
+    return first_path(
+        "BIANLIU_ZEPHYR_BASE",
+        [os.environ.get("ZEPHYR_BASE"), paths.get("zephyrBase")],
+        "VERSION",
+    )
 
 
 def find_tools(local=None):
     paths = tool_paths() if local is None else local
     qt_root = (os.environ.get("BIANLIU_QT_ROOT") or paths.get("qtRoot")
                or f"{os.environ.get('SystemDrive', 'C:')}/Qt")
-    zephyr_base = first_path(
-        "BIANLIU_ZEPHYR_BASE",
-        [os.environ.get("ZEPHYR_BASE"), paths.get("zephyrBase")],
-        "VERSION",
-    )
+    zephyr_base = resolve_zephyr_base(paths)
     sdk_root = first_path(
         "BIANLIU_SDK_ROOT",
         [os.environ.get("ZEPHYR_SDK_INSTALL_DIR"), paths.get("sdk")],
@@ -402,14 +410,16 @@ def test_desktop(tools, profile):
 
 def check_clean_path(path, root, zephyr_base=None):
     try:
-        base = zephyr_base or os.environ.get("BIANLIU_ZEPHYR_BASE") or os.environ.get("ZEPHYR_BASE")
-        check_output_path(path, root, protected_roots(base))
+        if zephyr_base is None:
+            zephyr_base = resolve_zephyr_base(root=root)
+        check_output_path(path, root, protected_roots(zephyr_base))
     except RuntimeError as exc:
         sys.exit(str(exc))
 
 
-def safe_remove(path, root=ROOT, zephyr_base=None):
+def safe_remove(path, root=None, zephyr_base=None):
     path = Path(path)
+    root = ROOT if root is None else root
     check_clean_path(path, root, zephyr_base)
     if not path.exists():
         return False
@@ -420,10 +430,13 @@ def safe_remove(path, root=ROOT, zephyr_base=None):
     return True
 
 
-def clean_firmware(firmware_dir=FIRMWARE, build_dir=BUILD, root=ROOT, zephyr_base=None):
+def clean_firmware(firmware_dir=None, build_dir=None, root=None, zephyr_base=None):
     removed = []
-    firmware_dir = Path(firmware_dir)
-    build_dir = Path(build_dir)
+    root = Path(ROOT if root is None else root)
+    firmware_dir = Path(FIRMWARE if firmware_dir is None else firmware_dir)
+    build_dir = Path(BUILD if build_dir is None else build_dir)
+    if zephyr_base is None:
+        zephyr_base = resolve_zephyr_base(root=root)
     targets = (firmware_dir / "build", build_dir / "firmware", build_dir / "cache")
     # Reject the entire operation before deleting even the first valid directory.
     for path in (build_dir, *targets):
@@ -440,7 +453,9 @@ def clean_firmware(firmware_dir=FIRMWARE, build_dir=BUILD, root=ROOT, zephyr_bas
     return removed
 
 
-def clean_desktop(profile, desktop=DESKTOP, root=ROOT):
+def clean_desktop(profile, desktop=None, root=None):
+    desktop = Path(DESKTOP if desktop is None else desktop)
+    root = Path(ROOT if root is None else root)
     path = Path(desktop) / "build" / DESKTOP_PROFILES[profile]
     cache = path / "CMakeCache.txt"
     if cache.is_file():

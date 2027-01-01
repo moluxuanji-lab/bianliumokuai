@@ -306,17 +306,104 @@ class LocalToolsAndEntryPoints(unittest.TestCase):
                 broken.unlink()
                 self.assertEqual(dev.tool_paths(), {})
 
-    def test_offline_test_and_clean_ignore_broken_local_file(self):
+    def test_offline_test_ignores_broken_local_file_but_clean_fails_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
             broken = Path(tmp) / ".bianliu.local.json"
             broken.write_text("{", encoding="utf-8")
-            for action, handler in (("test", "run_tests"), ("firmware-clean", "clean_firmware"),
-                                    ("desktop-clean", "clean_desktop")):
+            with patch.object(dev, "ROOT", Path(tmp)), \
+                    patch.object(sys, "argv", ["dev.py", "test"]), \
+                    patch.object(dev, "run_tests", return_value=0) as run:
+                self.assertEqual(dev.main(), 0)
+                run.assert_called_once()
+            for action in ("firmware-clean", "desktop-clean"):
                 with self.subTest(action=action), patch.object(dev, "ROOT", Path(tmp)), \
-                        patch.object(sys, "argv", ["dev.py", action]), patch("sys.stdout"), \
-                        patch.object(dev, handler, return_value=0) as run:
+                        patch.object(sys, "argv", ["dev.py", action]), patch("sys.stdout"):
+                    with self.assertRaisesRegex(SystemExit, "Cannot read"):
+                        dev.main()
+
+    def test_clean_entry_points_use_the_same_local_workspace_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            readonly = root / "zephyr_workspace"
+            workspace = readonly / "zephyrproject"
+            (workspace / ".west").mkdir(parents=True)
+            zephyr = workspace / "deps/zephyr"
+            zephyr.mkdir(parents=True)
+            (zephyr / "VERSION").write_text(
+                "VERSION_MAJOR = 4\nVERSION_MINOR = 5\nPATCHLEVEL = 1\n", encoding="utf-8"
+            )
+            project = readonly / "project"
+            firmware = project / "firmware"
+            build = project / "build"
+            (firmware / "build/primary").mkdir(parents=True)
+            (build / "cache").mkdir(parents=True)
+            sentinel = firmware / "build/primary/keep"
+            sentinel.write_text("keep", encoding="utf-8")
+            local = project / ".bianliu.local.json"
+            local.write_text(
+                json.dumps({"zephyrBase": "../zephyrproject/deps/zephyr"}), encoding="utf-8"
+            )
+            messages = []
+            with patch.object(dev, "ROOT", project), \
+                    patch.object(dev, "FIRMWARE", firmware), \
+                    patch.object(dev, "BUILD", build), \
+                    patch.object(dev, "LOCAL_TOOLS", local), \
+                    patch.dict(os.environ, {}, clear=True):
+                for action in ("firmware-clean", "firmware-rebuild"):
+                    with self.subTest(action=action), \
+                            patch.object(sys, "argv", ["dev.py", action]), \
+                            patch("sys.stdout"), \
+                            patch.object(dev, "build_firmware") as build_command:
+                        with self.assertRaises(SystemExit) as stop:
+                            dev.main()
+                    messages.append(str(stop.exception.code))
+                    build_command.assert_not_called()
+            self.assertEqual(messages[0], messages[1])
+            self.assertIn("read-only workspace", messages[0])
+            self.assertTrue(sentinel.exists())
+            self.assertTrue((build / "cache").exists())
+
+    def test_clean_uses_local_workspace_without_other_installed_tools(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            workspace = root / "zephyr_workspace/zephyrproject"
+            (workspace / ".west").mkdir(parents=True)
+            zephyr = workspace / "deps/zephyr"
+            zephyr.mkdir(parents=True)
+            (zephyr / "VERSION").write_text(
+                "VERSION_MAJOR = 4\nVERSION_MINOR = 5\nPATCHLEVEL = 1\n", encoding="utf-8"
+            )
+            project = root / "project"
+            firmware = project / "firmware"
+            build = project / "build"
+            (firmware / "build/primary").mkdir(parents=True)
+            (build / "cache").mkdir(parents=True)
+            local = project / ".bianliu.local.json"
+            local.write_text(
+                json.dumps({"zephyrBase": "../zephyr_workspace/zephyrproject/deps/zephyr"}),
+                encoding="utf-8",
+            )
+            with patch.object(dev, "ROOT", project), \
+                    patch.object(dev, "FIRMWARE", firmware), \
+                    patch.object(dev, "BUILD", build), \
+                    patch.object(dev, "LOCAL_TOOLS", local), \
+                    patch.dict(os.environ, {}, clear=True):
+                with patch.object(dev, "find_tools", side_effect=AssertionError("tool discovery")), \
+                        patch.object(sys, "argv", ["dev.py", "firmware-clean"]), \
+                        patch("sys.stdout"):
                     self.assertEqual(dev.main(), 0)
-                    run.assert_called_once()
+                self.assertFalse((firmware / "build").exists())
+                self.assertFalse((build / "cache").exists())
+                (firmware / "build/primary").mkdir(parents=True)
+                (build / "cache").mkdir(parents=True)
+                with patch.object(sys, "argv", ["dev.py", "firmware-rebuild"]), \
+                        patch("sys.stdout"), \
+                        patch.object(dev, "build_firmware", return_value=0) as build_command:
+                    self.assertEqual(dev.main(), 0)
+                self.assertFalse((firmware / "build").exists())
+                self.assertFalse((build / "cache").exists())
+                self.assertEqual(build_command.call_args.args[0]["zephyrBase"],
+                                 str(zephyr.resolve()))
 
     def test_no_machine_specific_path_is_compiled_into_the_tools(self):
         source = "".join(

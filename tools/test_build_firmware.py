@@ -216,12 +216,51 @@ class WarningsLayoutAndVersion(unittest.TestCase):
             with self.subTest(key=key), self.assertRaisesRegex(RuntimeError, "Expected a path below"):
                 build_firmware.build_firmware(base, root / "sdk")
             run.assert_not_called()
+        (build / "CMakeFiles/pkgRedirects").mkdir(parents=True)
+        (build / "modules/picolibc").mkdir(parents=True)
+        (build / "modules/picolibc/generated.h").write_text("", encoding="utf-8")
         cache.write_text(f"{board}USER_CACHE_DIR:PATH={app.as_posix()}/build/workbench-cache\n",
                          encoding="utf-8")
         with self.assertRaisesRegex(RuntimeError, "Build emitted 1 warning"):
             build_firmware.build_firmware(base, root / "sdk")
         run.assert_called_once()
         self.assertNotIn("--cmake", run.call_args.args[0])
+
+    def test_incremental_build_rejects_redirected_generated_dirs_before_west(self):
+        for relative in (
+                "build/primary/modules/picolibc",
+                "build/primary/CMakeFiles/pkgRedirects",
+                "build/primary/sysbuild/app/zephyr",
+                "build/workbench-cache/nested/cache"):
+            with tempfile.TemporaryDirectory() as tmp, self.subTest(relative=relative):
+                root = Path(tmp).resolve()
+                app = root / "firmware"
+                build = app / "build/primary"
+                build.mkdir(parents=True)
+                cache = build / "CMakeCache.txt"
+                cache.write_text(
+                    f"BOARD:STRING={build_firmware.DEFAULT_BOARD}\n"
+                    f"USER_CACHE_DIR:PATH={app.as_posix()}/build/workbench-cache\n",
+                    encoding="utf-8",
+                )
+                workspace = root / "readonly/ws"
+                workspace.mkdir(parents=True)
+                link = app / relative
+                link.parent.mkdir(parents=True, exist_ok=True)
+                if os.name == "nt":
+                    import _winapi
+                    _winapi.CreateJunction(str(workspace), str(link))
+                else:
+                    link.symlink_to(workspace, target_is_directory=True)
+                base = workspace / "deps/zephyr"
+                with patch.object(build_firmware, "ROOT", root), \
+                        patch.object(build_firmware, "APP", app), \
+                        patch.object(build_firmware, "west_executable") as west, \
+                        patch.object(build_firmware, "run") as run:
+                    with self.assertRaisesRegex(RuntimeError, "redirected path"):
+                        build_firmware.build_firmware(base, root / "sdk")
+                west.assert_not_called()
+                run.assert_not_called()
 
     def test_redirected_firmware_outputs_are_rejected_before_west(self):
         with tempfile.TemporaryDirectory() as tmp:
