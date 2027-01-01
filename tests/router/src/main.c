@@ -667,6 +667,7 @@ static void run_interleaved(bool fail_first_submission)
 		for (size_t i = 0U; i < INTERLEAVED_PER_SOURCE; i++) {
 			run->tx[s][i] = make_message(interleaved_id_bases[s] + (uint16_t)i, 8U);
 			run->tx[s][i].payload[0] = (uint8_t)i;
+			run->tx[s][i].payload[1] = (uint8_t)s;
 		}
 	}
 
@@ -748,17 +749,21 @@ static void run_interleaved(bool fail_first_submission)
 	}
 }
 
-static void assert_source_order(const struct comm_message *messages, size_t count, uint16_t id_base)
+static void assert_source_order(const struct comm_message *messages, size_t count,
+				const struct comm_message *expected, uint16_t id_base)
 {
 	size_t seen = 0U;
 
-	/* ids are id_base + sequence; payload[0] repeats the sequence independently. */
+	/* ids are id_base + sequence; payload[0] is sequence and payload[1] is source. */
 	for (size_t i = 0U; i < count; i++) {
 		if ((messages[i].id & 0xFF00U) != id_base) {
 			continue;
 		}
+		zassert_true(seen < INTERLEAVED_PER_SOURCE,
+			     "source 0x%04x delivered too many messages",
+			     (unsigned int)id_base);
 		zassert_equal(messages[i].id, id_base + (uint16_t)seen);
-		zassert_equal(messages[i].payload[0], (uint8_t)seen);
+		assert_message(&messages[i], &expected[seen]);
 		seen++;
 	}
 	zassert_equal(seen, INTERLEAVED_PER_SOURCE);
@@ -795,7 +800,8 @@ static void assert_interleaved_success(void)
 
 	/* USB delivered every message once and each source kept its own order. */
 	for (size_t s = 0U; s < INTERLEAVED_SOURCES; s++) {
-		assert_source_order(run->rx, INTERLEAVED_TOTAL, interleaved_id_bases[s]);
+		assert_source_order(run->rx, INTERLEAVED_TOTAL, run->tx[s],
+				    interleaved_id_bases[s]);
 	}
 	zassert_equal(comm_router_take_tx(COMM_PORT_USB, &received), -EAGAIN);
 
@@ -804,7 +810,8 @@ static void assert_interleaved_success(void)
 		zassert_ok(comm_router_take_tx(COMM_PORT_CAN3, &run->rx[n]));
 	}
 	for (size_t s = 0U; s < INTERLEAVED_SOURCES; s++) {
-		assert_source_order(run->rx, INTERLEAVED_TOTAL, interleaved_id_bases[s]);
+		assert_source_order(run->rx, INTERLEAVED_TOTAL, run->tx[s],
+				    interleaved_id_bases[s]);
 	}
 	zassert_equal(comm_router_take_tx(COMM_PORT_CAN3, &received), -EAGAIN);
 
