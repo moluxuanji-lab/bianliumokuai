@@ -11,6 +11,8 @@ void comm_startup_init(const struct comm_startup_io *io, void *ctx,
 	state->fault = false;
 	state->led_ready = false;
 	state->router_ready = false;
+	state->udp_started = false;
+	state->can3_started = false;
 
 	if (!io->is_ready(ctx, COMM_STARTUP_PIN_USB_POWER) ||
 	    !io->is_ready(ctx, COMM_STARTUP_PIN_RS485_DE) ||
@@ -50,13 +52,43 @@ void comm_startup_init(const struct comm_startup_io *io, void *ctx,
 		}
 	}
 
+	if (!state->fault && state->router_ready) {
+		if (io->start_udp != NULL) {
+			int err = io->start_udp(ctx);
+
+			if (err == 0) {
+				state->udp_started = true;
+			} else {
+				LOG_ERR("UDP adapter unavailable (%d)", err);
+			}
+		}
+		if (io->start_can3 != NULL) {
+			int err = io->start_can3(ctx);
+
+			if (err == 0) {
+				state->can3_started = true;
+			} else {
+				LOG_ERR("CAN3 adapter unavailable (%d)", err);
+			}
+		}
+	}
+
 	if (!state->led_ready) {
 		LOG_ERR("Bianliu %s: initialization fault; D6 unavailable", COMM_APP_VERSION);
 	} else if (state->fault) {
 		LOG_ERR("Bianliu %s: initialization fault; D6 blinks at 4 Hz", COMM_APP_VERSION);
-	} else {
+	} else if (io->start_udp == NULL && io->start_can3 == NULL) {
 		LOG_INF("Bianliu %s: ready; physical communication links disabled",
 			COMM_APP_VERSION);
+		LOG_INF("USB VBUS disabled; RS485 DE inactive; D6 running blink at 1 Hz");
+	} else {
+		const char *eth_state = io->start_udp == NULL ? "disabled"
+					: (state->udp_started ? "up" : "unavailable");
+		const char *can3_state = io->start_can3 == NULL ? "disabled"
+					 : (state->can3_started ? "up" : "unavailable");
+
+		LOG_INF("Bianliu %s: ready; eth=%s can3=%s", COMM_APP_VERSION,
+			eth_state, can3_state);
 		LOG_INF("USB VBUS disabled; RS485 DE inactive; D6 running blink at 1 Hz");
 	}
 }
