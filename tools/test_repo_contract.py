@@ -420,10 +420,12 @@ class RepositoryContract(unittest.TestCase):
         self.assertLess(sdk.index("sha256sum -c sdk.sha256"), sdk.index("tar -xf"))
         self.assertIn('echo "$qemu_bin" >> "$GITHUB_PATH"', sdk)
 
-    def test_release_is_a_gated_draft(self):
+    def test_release_publishes_automatically_on_version_tag_push(self):
         workflow = self.read(".github/workflows/build-release.yml")
+        self.assertIn("if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')", workflow)
         self.assertIn("needs: [firmware, desktop]", workflow)
-        self.assertIn("--draft", workflow)
+        self.assertNotIn("--draft", workflow)
+        self.assertNotIn("发布前须人工确认", workflow)
         self.assertIn("merge-base --is-ancestor", workflow)
         self.assertNotIn("--clobber", workflow)
         self.assertIn("实板验收", workflow)
@@ -823,7 +825,7 @@ git() {
                 self.assertEqual(env_file.read_text().strip(), "tagged_commit=abc123" if status == 0 else "")
 
     def release_check(self, stdout="[[]]", status=0, stderr="", create_status=0):
-        script = workflow_step_script(self.build_workflow, "Create the draft release")
+        script = workflow_step_script(self.build_workflow, "Publish release")
         with tempfile.TemporaryDirectory() as tmp:
             temporary = Path(tmp)
             log = temporary / "gh.log"
@@ -841,7 +843,7 @@ git() {
             calls = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
         return result, calls
 
-    def test_release_queries_all_pages_and_creates_only_for_absent_tag(self):
+    def test_release_queries_all_pages_and_publishes_only_for_absent_tag(self):
         for stdout in (
             "[[]]",
             '[[{"tag_name":"v1.2.3-rc1"},{"tag_name":"v1x2x3"}],[{"tag_name":"v2.0.0"}]]',
@@ -857,7 +859,7 @@ git() {
                 self.assertEqual(
                     calls[1],
                     "release create v1.2.3 firmware.elf firmware.hex firmware.bin SHA256SUMS.txt "
-                    "--repo example/project --verify-tag --draft --title v1.2.3 "
+                    "--repo example/project --verify-tag --title v1.2.3 "
                     "--notes-file ../release-notes.md",
                 )
 

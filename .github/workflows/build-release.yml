@@ -176,8 +176,8 @@ jobs:
         run: ctest --test-dir build/desktop-ci --output-on-failure --no-tests=error
 
   release:
-    name: Draft GitHub Release
-    if: startsWith(github.ref, 'refs/tags/v')
+    name: Publish GitHub Release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: [firmware, desktop]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -203,7 +203,7 @@ jobs:
           git fetch origin main
           tagged="$(git rev-parse 'HEAD^{commit}')"
           if ! git merge-base --is-ancestor "$tagged" origin/main; then
-            echo "::error::commit $tagged is not on main; a release may only be drafted from main"
+            echo "::error::commit $tagged is not on main; a release may only be published from main"
             exit 1
           fi
           echo "tagged_commit=$tagged" >> "$GITHUB_ENV"
@@ -212,14 +212,14 @@ jobs:
       - name: Write release notes
         run: |
           {
-            echo "本 Release 由 CI 自动构建并起草。实板验收状态以对应 PR 的验证记录为准，发布前须人工确认。"
+            echo "CI 在收到版本标签后自动构建并发布本版本。实板验收状态以对应 PR 的验证记录为准。"
             echo
             echo "- 标签：\`$GITHUB_REF_NAME\`"
             echo "- 提交：\`$tagged_commit\`"
             echo "- Zephyr 4.5.1，Zephyr SDK 1.0.1"
             echo "- 工作流运行：$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           } > release-notes.md
-      - name: Create the draft release
+      - name: Publish release
         # An existing release is never overwritten: delete it by hand to rerun.
         working-directory: release
         run: |
@@ -264,4 +264,4 @@ jobs:
             exit 1
           fi
           gh release create "$GITHUB_REF_NAME" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --draft --title "$GITHUB_REF_NAME" --notes-file ../release-notes.md
+            --title "$GITHUB_REF_NAME" --notes-file ../release-notes.md
