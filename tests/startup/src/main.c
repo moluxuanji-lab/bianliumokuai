@@ -59,12 +59,13 @@ struct fake_io {
 	bool configure_called[COMM_STARTUP_PIN_COUNT];
 	enum comm_startup_pin_config configure_mode[COMM_STARTUP_PIN_COUNT];
 	unsigned int configure_calls;
-	int set_result;
-	unsigned int set_calls;
-	enum comm_startup_pin set_pin;
-	bool set_value;
 	int router_result;
 	unsigned int router_calls;
+	int led_init_result;
+	unsigned int led_init_calls;
+	int led_set_mode_result;
+	unsigned int led_set_mode_calls;
+	enum comm_startup_led_mode led_mode;
 };
 
 static struct fake_io fake;
@@ -89,16 +90,6 @@ static int fake_configure(void *ctx, enum comm_startup_pin pin,
 	return io->configure_result[pin];
 }
 
-static int fake_set(void *ctx, enum comm_startup_pin pin, bool value)
-{
-	struct fake_io *io = ctx;
-
-	io->set_calls++;
-	io->set_pin = pin;
-	io->set_value = value;
-	return io->set_result;
-}
-
 static int fake_router_init(void *ctx)
 {
 	struct fake_io *io = ctx;
@@ -107,11 +98,29 @@ static int fake_router_init(void *ctx)
 	return io->router_result;
 }
 
+static int fake_led_init(void *ctx)
+{
+	struct fake_io *io = ctx;
+
+	io->led_init_calls++;
+	return io->led_init_result;
+}
+
+static int fake_led_set_mode(void *ctx, enum comm_startup_led_mode mode)
+{
+	struct fake_io *io = ctx;
+
+	io->led_set_mode_calls++;
+	io->led_mode = mode;
+	return io->led_set_mode_result;
+}
+
 static const struct comm_startup_io fake_startup_io = {
 	.is_ready = fake_is_ready,
 	.configure = fake_configure,
-	.set = fake_set,
 	.init_router = fake_router_init,
+	.led_init = fake_led_init,
+	.led_set_mode = fake_led_set_mode,
 };
 
 static void fake_reset(void)
@@ -160,6 +169,13 @@ static void assert_shell_version_available(void)
 			 "unexpected version output: %s", output);
 }
 
+static void assert_startup_fault_with_led(void)
+{
+	assert_log_contains("initialization fault; D6 blinks at 4 Hz");
+	assert_log_missing("Bianliu 0.1.0: ready");
+	assert_log_missing("initialization fault; D6 unavailable");
+}
+
 static void assert_safety_gpio_unavailable(enum comm_startup_pin pin)
 {
 	struct comm_startup_state state;
@@ -170,7 +186,6 @@ static void assert_safety_gpio_unavailable(enum comm_startup_pin pin)
 	     checked <= pin; checked++) {
 		expected_ready_calls[checked] = 1U;
 	}
-	expected_ready_calls[COMM_STARTUP_PIN_LED] = 1U;
 
 	comm_startup_init(&fake_startup_io, &fake, &state);
 	zassert_true(state.fault, "pin %d fault was not recorded", pin);
@@ -178,21 +193,20 @@ static void assert_safety_gpio_unavailable(enum comm_startup_pin pin)
 	zassert_true(state.router_ready, "router should still initialize");
 	zassert_mem_equal(fake.ready_calls, expected_ready_calls,
 			  sizeof(expected_ready_calls));
-	zassert_equal(fake.configure_calls, 1U,
-		      "only D6 should be configured after safety GPIO failure");
-	assert_configured(COMM_STARTUP_PIN_LED, COMM_STARTUP_CONFIG_OUTPUT_INACTIVE);
+	zassert_equal(fake.configure_calls, 0U,
+		      "safety GPIO configuration should be skipped");
+	zassert_equal(fake.led_init_calls, 1U);
+	zassert_equal(fake.led_set_mode_calls, 1U);
+	zassert_equal(fake.led_mode, COMM_STARTUP_LED_FAULT);
 	assert_log_contains("Safety GPIO device unavailable");
-	assert_log_contains("initialization fault; D6 blinks at 4 Hz");
+	assert_startup_fault_with_led();
 	assert_shell_version_available();
-
-	zassert_equal(comm_startup_blink(&fake_startup_io, &fake, &state), 125U);
-	zassert_equal(fake.set_calls, 1U);
 }
 
 static void assert_safety_gpio_configure_failure(enum comm_startup_pin pin)
 {
 	struct comm_startup_state state;
-	unsigned int expected_configure_calls = (unsigned int)pin + 2U;
+	unsigned int expected_configure_calls = (unsigned int)pin + 1U;
 
 	fake.configure_result[pin] = -EIO;
 	comm_startup_init(&fake_startup_io, &fake, &state);
@@ -210,17 +224,16 @@ static void assert_safety_gpio_configure_failure(enum comm_startup_pin pin)
 		assert_configured(configured, expected_mode);
 	}
 	for (enum comm_startup_pin skipped = pin + 1;
-	     skipped < COMM_STARTUP_PIN_LED; skipped++) {
+	     skipped < COMM_STARTUP_PIN_COUNT; skipped++) {
 		zassert_false(fake.configure_called[skipped],
 			      "safety pin %d should have been skipped", skipped);
 	}
-	assert_configured(COMM_STARTUP_PIN_LED, COMM_STARTUP_CONFIG_OUTPUT_INACTIVE);
+	zassert_equal(fake.led_init_calls, 1U);
+	zassert_equal(fake.led_set_mode_calls, 1U);
+	zassert_equal(fake.led_mode, COMM_STARTUP_LED_FAULT);
 	assert_log_contains("Safety GPIO initialization failed");
-	assert_log_contains("initialization fault; D6 blinks at 4 Hz");
+	assert_startup_fault_with_led();
 	assert_shell_version_available();
-
-	zassert_equal(comm_startup_blink(&fake_startup_io, &fake, &state), 125U);
-	zassert_equal(fake.set_calls, 1U);
 }
 
 static void assert_route_unavailable(const char *command)
@@ -256,31 +269,24 @@ static void before(void *fixture)
 	shell_backend_dummy_clear_output(shell);
 }
 
-ZTEST(startup_faults, test_normal_startup_and_one_hz_blink)
+ZTEST(startup_faults, test_normal_startup_sets_running_mode)
 {
 	struct comm_startup_state state;
 
 	comm_startup_init(&fake_startup_io, &fake, &state);
 	zassert_false(state.fault);
 	zassert_true(state.led_ready);
-	zassert_false(state.led_on);
 	zassert_true(state.router_ready);
 	assert_configured(COMM_STARTUP_PIN_USB_POWER, COMM_STARTUP_CONFIG_OUTPUT_INACTIVE);
 	assert_configured(COMM_STARTUP_PIN_RS485_DE, COMM_STARTUP_CONFIG_OUTPUT_INACTIVE);
 	assert_configured(COMM_STARTUP_PIN_USB_OC, COMM_STARTUP_CONFIG_INPUT);
-	assert_configured(COMM_STARTUP_PIN_LED, COMM_STARTUP_CONFIG_OUTPUT_INACTIVE);
+	zassert_equal(fake.led_init_calls, 1U);
+	zassert_equal(fake.led_set_mode_calls, 1U);
+	zassert_equal(fake.led_mode, COMM_STARTUP_LED_RUNNING);
 	assert_log_contains("Bianliu 0.1.0: ready; physical communication links disabled");
-	assert_log_contains("USB VBUS disabled; RS485 DE inactive; D6 indicates degraded mode");
+	assert_log_contains("USB VBUS disabled; RS485 DE inactive; D6 running blink at 1 Hz");
 	assert_log_missing("initialization fault");
 	zassert_equal(fake.router_calls, 1U);
-
-	zassert_equal(comm_startup_blink(&fake_startup_io, &fake, &state), 500U);
-	zassert_true(state.led_on);
-	zassert_equal(fake.set_pin, COMM_STARTUP_PIN_LED);
-	zassert_true(fake.set_value);
-	zassert_equal(comm_startup_blink(&fake_startup_io, &fake, &state), 500U);
-	zassert_false(state.led_on);
-	zassert_false(fake.set_value);
 }
 
 ZTEST(startup_faults, test_safety_gpio_unavailable_blinks_at_four_hz)
@@ -313,41 +319,41 @@ ZTEST(startup_faults, test_safety_gpio_usb_oc_configure_failure_blinks_at_four_h
 	assert_safety_gpio_configure_failure(COMM_STARTUP_PIN_USB_OC);
 }
 
-ZTEST(startup_faults, test_d6_device_unavailable_logs_fault_and_stops_writes)
+ZTEST(startup_faults, test_d6_init_failure_logs_fault_without_ready)
 {
 	struct comm_startup_state state;
 
-	fake.ready[COMM_STARTUP_PIN_LED] = false;
+	fake.led_init_result = -ENODEV;
 	comm_startup_init(&fake_startup_io, &fake, &state);
 	zassert_true(state.fault);
 	zassert_false(state.led_ready);
 	zassert_true(state.router_ready);
-	zassert_false(fake.configure_called[COMM_STARTUP_PIN_LED]);
-	assert_log_contains("D6 initialization failed");
+	zassert_equal(fake.led_init_calls, 1U);
+	zassert_equal(fake.led_set_mode_calls, 0U);
+	assert_log_contains("D6 initialization failed (-19)");
 	assert_log_contains("initialization fault; D6 unavailable");
-	assert_log_missing("initialization fault; D6 blinks at 4 Hz");
+	assert_log_missing("Bianliu 0.1.0: ready");
+	assert_log_missing("D6 blinks at 4 Hz");
 	assert_shell_version_available();
-
-	zassert_equal(comm_startup_blink(&fake_startup_io, &fake, &state), 125U);
-	zassert_equal(fake.set_calls, 0U);
 }
 
-ZTEST(startup_faults, test_d6_configure_failure_logs_fault_and_stops_writes)
+ZTEST(startup_faults, test_d6_mode_failure_logs_fault_without_ready)
 {
 	struct comm_startup_state state;
 
-	fake.configure_result[COMM_STARTUP_PIN_LED] = -EIO;
+	fake.led_set_mode_result = -EIO;
 	comm_startup_init(&fake_startup_io, &fake, &state);
 	zassert_true(state.fault);
 	zassert_false(state.led_ready);
 	zassert_true(state.router_ready);
-	assert_configured(COMM_STARTUP_PIN_LED, COMM_STARTUP_CONFIG_OUTPUT_INACTIVE);
-	assert_log_contains("D6 initialization failed");
+	zassert_equal(fake.led_init_calls, 1U);
+	zassert_equal(fake.led_set_mode_calls, 1U);
+	zassert_equal(fake.led_mode, COMM_STARTUP_LED_RUNNING);
+	assert_log_contains("D6 mode setup failed (-5)");
 	assert_log_contains("initialization fault; D6 unavailable");
+	assert_log_missing("Bianliu 0.1.0: ready");
+	assert_log_missing("D6 blinks at 4 Hz");
 	assert_shell_version_available();
-
-	zassert_equal(comm_startup_blink(&fake_startup_io, &fake, &state), 125U);
-	zassert_equal(fake.set_calls, 0U);
 }
 
 ZTEST(startup_faults, test_router_failure_degrades_and_shell_reports_unavailable)
@@ -359,34 +365,17 @@ ZTEST(startup_faults, test_router_failure_degrades_and_shell_reports_unavailable
 	zassert_true(state.fault);
 	zassert_true(state.led_ready);
 	zassert_false(state.router_ready);
+	zassert_equal(fake.led_init_calls, 1U);
+	zassert_equal(fake.led_set_mode_calls, 1U);
+	zassert_equal(fake.led_mode, COMM_STARTUP_LED_FAULT);
 	assert_log_contains("Router initialization failed");
-	assert_log_contains("initialization fault; D6 blinks at 4 Hz");
-	zassert_equal(comm_startup_blink(&fake_startup_io, &fake, &state), 125U);
+	assert_startup_fault_with_led();
 
 	assert_shell_version_available();
 	assert_route_unavailable("status");
 	assert_route_unavailable("route status");
 	assert_route_unavailable("route stats");
 	assert_route_unavailable("route enable usb off");
-}
-
-ZTEST(startup_faults, test_d6_write_failure_switches_to_four_hz_and_stops_writes)
-{
-	struct comm_startup_state state;
-
-	comm_startup_init(&fake_startup_io, &fake, &state);
-	zassert_false(state.fault);
-	fake.set_result = -EIO;
-
-	zassert_equal(comm_startup_blink(&fake_startup_io, &fake, &state), 125U);
-	zassert_true(state.fault);
-	zassert_false(state.led_ready);
-	zassert_true(state.led_on);
-	assert_log_contains("D6 write failed");
-	zassert_equal(fake.set_calls, 1U);
-
-	zassert_equal(comm_startup_blink(&fake_startup_io, &fake, &state), 125U);
-	zassert_equal(fake.set_calls, 1U);
 }
 
 ZTEST_SUITE(startup_faults, NULL, suite_setup, before, NULL, NULL);

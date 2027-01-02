@@ -382,7 +382,7 @@ class RepositoryContract(unittest.TestCase):
     def test_firmware_check_runs_all_module_suites(self):
         workflow = self.read(".github/workflows/build-release.yml")
         firmware = workflow.split("\n  firmware:\n", 1)[1].split("\n  desktop:\n", 1)[0]
-        self.assertIn("for module in message router startup; do", firmware)
+        self.assertIn("for module in message router startup run_led; do", firmware)
         self.assertIn('west build -b native_sim/native/64 -d "$build_dir" "$GITHUB_WORKSPACE/tests/$module"', firmware)
         self.assertIn('timeout 60s "$build_dir/zephyr/zephyr.exe"', firmware)
         self.assertIn("PROJECT EXECUTION SUCCESSFUL", firmware)
@@ -448,11 +448,16 @@ class RepositoryContract(unittest.TestCase):
     def test_zephyr_tests_are_discoverable_and_keep_caches_in_the_project(self):
         self.assertEqual(
             dev.FIRMWARE_TEST_SUITES,
-            ("tests/message", "tests/router", "tests/startup"),
+            ("tests/message", "tests/router", "tests/startup", "tests/run_led"),
         )
         self.assertEqual(
             dev.FIRMWARE_TEST_SCENARIOS,
-            ("bianliu_comm.message", "bianliu_comm.router", "bianliu_comm.startup"),
+            (
+                "bianliu_comm.message",
+                "bianliu_comm.router",
+                "bianliu_comm.startup",
+                "bianliu_comm.run_led",
+            ),
         )
         for suite, scenario in zip(dev.FIRMWARE_TEST_SUITES, dev.FIRMWARE_TEST_SCENARIOS):
             with self.subTest(suite=suite):
@@ -501,6 +506,7 @@ class RepositoryContract(unittest.TestCase):
     def test_module_tests_use_module_names(self):
         self.assertTrue((ROOT / "tests/message/src/main.c").is_file())
         self.assertTrue((ROOT / "tests/router/src/main.c").is_file())
+        self.assertTrue((ROOT / "tests/run_led/src/main.c").is_file())
         self.assertTrue((ROOT / "tests/startup/src/main.c").is_file())
         self.assertTrue((ROOT / "tests/README.md").is_file())
         self.assertFalse((ROOT / "tests/core").exists())
