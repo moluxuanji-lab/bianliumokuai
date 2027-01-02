@@ -74,4 +74,12 @@ ID=1234 flags=1 payload=00 7F 80 FF:
 | tx_dropped | 目的队列满、待发清理和适配器报告失败的总数 |
 | tx_full / tx_errors / tx_purged | 上述三类发送丢弃的分类计数 |
 
-`get_snapshot` 在一个临界区内复制所有端口状态与 64 位计数，避免读取撕裂。统计单位是完整消息，CAN/RS485 物理分片帧数、重组超时和驱动状态计数在接入适配器时补充。
+`get_snapshot` 在一个临界区内复制所有端口状态（含 `enabled`、`ready`、`generation` 与当前队列深度）和 64 位计数，避免读取撕裂。统计单位是完整消息，CAN/RS485 物理分片帧数、重组超时和驱动状态计数由适配器维护（见 `comm_link_snapshot()`）。
+
+为避免适配器线程在端口禁用/掉线并重新启用后误提交或误发送旧代次消息，路由额外提供三个带代次检查的接口：
+
+- `comm_router_submit_at_generation(source, message, generation)`：仅当来源端口可用且当前代次等于 `generation` 时接受提交；否则返回 `-ENETDOWN` 且不修改校验失败/丢弃计数。
+- `comm_router_submit_wire_at_generation(source, wire, length, generation)`：解码失败时同样仅在来源可用且代次匹配时计入 `validation_errors`/`rx_dropped`，否则返回 `-ENETDOWN`。
+- `comm_router_take_tx_tagged(destination, message, generation)`：成功取出待发消息时一并返回目的端口当前代次，供适配器在真实发送前再次校验。
+
+以太网 IPv4 UDP 与 CAN3 分片/重组协议细节见 [以太网与 CAN3 设计](feature-design/ethernet-can3.md)。

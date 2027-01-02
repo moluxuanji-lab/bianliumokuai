@@ -1,6 +1,6 @@
 # 变流模块通讯板
 
-基于 Zephyr 4.5.1 的独立应用。首轮包含 STM32F765VG 板级启动配置、统一消息编解码、六口路由内核。已完成实板 SWD/RTT 启动及基础状态核验，六个物理通信接口尚未接入。具体验证范围见 [BRINGUP.md](docs/BRINGUP.md)。
+基于 Zephyr 4.5.1 的独立应用。当前包含 STM32F765VG 板级启动配置、统一消息编解码、六口路由内核、PE10/D6 运行灯模块，以及固定对端 IPv4 UDP 与 CAN3 bxCAN 路由适配器。基础启动/SWD/RTT/D6 已完成实板验证；以太网与 CAN3 适配器目前仅完成编译与仿真验证，真实物理接口尚未实板验收。具体范围见 [BRINGUP.md](docs/BRINGUP.md) 与 [ethernet-can3.md](docs/feature-design/ethernet-can3.md)。
 
 本仓库自有代码采用 GPL-3.0-or-later，覆盖 `firmware/`、`.github/`、`tests/`、`tools/`、`prototype/` 以及 `desktop/` 下除 `third_party/` 外的源码；`desktop/third_party/` 下的第三方组件以 ElaWidgetTools（MIT License）为主，个别文件（如 `qt6.natvis`）保留上游自身许可声明，其余第三方代码沿用各自目录或源文件中的许可证声明。
 
@@ -10,8 +10,8 @@
 | --- | --- |
 | `docs/` | 原始需求与引脚基线、SRS 修订、功能设计文档、协议/接口说明、实板验收与状态记录 |
 | `firmware/` | Zephyr 固件应用（板级定义、`src/`、`include/`、构建脚本） |
-| `tests/` | 按模块组织的测试源（当前：`message`、`router`、`startup`） |
-| `tools/` | 开发入口、构建清理、发布打包与工具回归测试 |
+| `tests/` | 按模块组织的测试源（`message`、`router`、`startup`、`run_led`、`can_transport`、`links`） |
+| `tools/` | 开发入口、构建清理、发布打包、离线报文向量工具与工具回归测试 |
 | `desktop/` | Qt 上位机源码（ElaWidgetTools 空窗口工程，见 `desktop/UPSTREAM.md`） |
 
 ## 分支模型
@@ -81,7 +81,7 @@ python tools/dev.py desktop-clean --profile Debug
 
 PE10/D6 高有效。PC7 为低电平关闭 VBUS；PD8 为低电平接收；两脚使用 GPIO hog，在 GPIO 驱动初始化时设为低电平，应用再次确认配置。PC6 配置为低有效过流输入。USB 电源保持关闭，因此当前版本尚未实现运行期过流中断和锁定恢复。
 
-RTT Shell 使用通道 0，logging 经原生 Shell 日志后端输出。正常启动后，因为所有物理链路未就绪，D6 以 1 Hz 表示降级；初始化失败时以 4 Hz 闪烁，不显示全功能正常状态。
+RTT Shell 使用通道 0，logging 经原生 Shell 日志后端输出。正常启动后（含单口适配器降级），D6 以 1 Hz 闪烁；基线初始化失败时以 4 Hz 闪烁。以太网默认使用 RFC 5737 试验地址 `192.0.2.1:4242` 与固定对端 `192.0.2.2:4242` 通信，DMA 缓冲禁用 DTCM 并使用原生 nocache SRAM 区域。
 
 目标板使用原生 MPU 硬件栈保护。Zephyr 4.5.1 的 `STACK_SENTINEL` 依赖 `!MPU_STACK_GUARD`，二者不能同时启用；此原生限制已写入需求修订稿。
 
@@ -90,6 +90,10 @@ RTT Shell 使用通道 0，logging 经原生 Shell 日志后端输出。正常�
 ```text
 version
 status
+links
+links status
+links phy
+net iface
 route status
 route stats
 route enable usb off
@@ -97,15 +101,15 @@ route enable usb on
 kernel thread stacks
 ```
 
-端口名固定为 `eth can1 can2 rs485 usb can3`，区分大小写。开关只保存在 RAM，复位后默认全部启用；启用不等于链路就绪。只有后续物理适配器才能设置 `ready`，Shell 不提供模拟就绪或业务注入命令。`kernel thread stacks` 是 Zephyr 自带命令，按线程列出未用栈字节数，可用于 NFR-014 的栈水位读取；`route stats` 中的 `tx_enqueued` 是累计入队计数，`route status` 中的 `tx_queue` 才是当前队列深度。
+端口名固定为 `eth can1 can2 rs485 usb can3`，区分大小写。开关只保存在 RAM，复位后默认全部启用；启用不等于链路就绪。适配器按真实状态或链接状态设置 `ready`，Shell 不提供模拟就绪或业务注入命令。`links` 与 `links phy` 分别显示 ETH/CAN3 配置与物理帧/错误/超时/重启计数，以及地址 1 的 PHY ID 和链路状态；`net iface` 为 Zephyr 原生网络接口查询。`kernel thread stacks` 是 Zephyr 自带命令，按线程列出未用栈字节数，可用于 NFR-014 的栈水位读取；`route stats` 中的 `tx_enqueued` 是累计入队计数，`route status` 中的 `tx_queue` 才是当前队列深度。
 
 ## 路由接口
 
 接口见 `firmware/include/message.h`、`firmware/include/router.h`，详细约定见 [消息与路由契约](docs/PROTOCOL_AND_ROUTER.md)。
 
 - `comm_message_decode/encode`：严格完整帧编解码。
-- `comm_router_submit/submit_wire`：验证并复制到入口队列。
-- `comm_router_take_tx`：适配器非阻塞取出完整消息。
+- `comm_router_submit/submit_wire`：验证并复制到入口队列（另有 `*_at_generation` 变体防止旧代次提交）。
+- `comm_router_take_tx`：适配器非阻塞取出完整消息（另有 `comm_router_take_tx_tagged` 返回当前代次）。
 - `comm_router_report_tx`：适配器报告真正发送完成或失败。
 - `comm_router_set_enabled/set_ready`：管理开关及链路状态。
 - `comm_router_get_snapshot`：同时查询全部状态和计数。

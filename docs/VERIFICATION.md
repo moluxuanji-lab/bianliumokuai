@@ -1,10 +1,27 @@
 # 验证记录
 
-日期：2027-01-02（PR #12 评审修复合并阶段）。版本：0.1.0。Zephyr 4.5.1、SDK 1.0.1、GNU Arm 14.3.0，Windows 原生构建。
+日期：2027-01-03（分支 `firmware/eth-can3`，基于 `main` `6c4551f` 重整原远端 `m1` `bf3814e`）。版本：0.1.0。Zephyr 4.5.1、SDK 1.0.1、GNU Arm 14.3.0，Windows 原生构建。
 
-**生产固件与隔离台架实板复验对象：`324e66b81b3651b3a40336ee1d351ac9118e4ec2`。** 后续评审修正仅调整文档、开发调试配置、`CONFIG_ZTEST` 测试代码和 `tests/run_led` 板级测试配置，不改生产固件二进制；新板测镜像已本地编译核对，未重新烧录实板。后文 2027-01-01（`main`）与 2027-01-02 旧 PR #12 head 的实板数据仅作历史依据。
+**本轮 `firmware/eth-can3` 的结果全部为编译、离线工具测试与 QEMU 仿真验证，未执行实板烧录或实板验收。** 下方 2027-01-02 `324e66b` 与 2027-01-01 `main` 记录保留为历史依据，不替代当前提交的实板验收。
 
-## 生产固件与实板复验提交（`324e66b`，编译/软件/实板）
+## 2027-01-03 以太网 IPv4 UDP 与 CAN3 适配整理验证（`firmware/eth-can3`）
+
+- 整理范围：将旧 `origin/m1`（`bf3814e`）迁移至 `main`（`6c4551f`），统一为 `GPL-3.0-or-later` SPDX 头、扁平 `firmware/include/*.h`、`startup.c`/`run_led.c` 启动架构（单口适配器失败仅降级、D6 保持 1 Hz）、模块命名测试（`tests/can_transport`、`tests/links`）和 `tools/host_tool.py`；并修复 CAN 重组完成未清零尾部载荷、CAN 重组超时双重计数 `COMM_LINK_RX_DROPPED` 与测试断言等缺陷。
+- 目标板干净构建：`python -B tools/dev.py firmware-rebuild` 退出码 0，**0 warning**。
+  - 开发 BIN：`176,436 B`（预算 384 KiB / `393,216 B`），SHA-256 `D6CE98BBDDC1C1E42F0B5391308CFA97C0368B8520A71AE25301849BEAFDE476`。
+  - 开发 HEX：SHA-256 `B409FEDE514A5091A78F9573FC90BACC0AAB4A9C923698D490DC23277CAD5841`。
+  - 开发 ELF：SHA-256 `4F649A33039DE97CDAF1410A96EAFEBF095B6009288CE95752CB98BF6A9B558E`；`size`：text `168,740 B` / data `7,688 B` / bss `193,885 B`，静态 RAM `201,573 B`（预算 256 KiB / `262,144 B`）。
+- 内存区域与关键配置（来自 `firmware/build/primary/zephyr/zephyr.map` 与 `.config`）：
+  - Ethernet DMA（NFR-013）：`_nocache_ram_start = 0x20020000`、`_nocache_ram_end = 0x20024000`（16 KiB）；`eth_stm32_hal_common.c` 描述符（`0x20020000`，`0x140 B`）与缓冲（`0x20020140`，`0x2fc0 B`）完整位于 `.nocache` 区域。
+  - SEGGER RTT：`.dtcm_data` @ `0x20000000`～`0x200010b8`（`4,280 B` / 128 KiB），`_SEGGER_RTT = 0x20001010`。
+  - 关键配置：`CONFIG_COMM_ETH_CAN3=y`、`CONFIG_CAN_STM32_BXCAN=y`、`CONFIG_ENTROPY_STM32_RNG=y`、`CONFIG_PHY_MONITOR_PERIOD=100`、`CONFIG_NET_SHELL=y`、`CONFIG_ARM_MPU=y`、`CONFIG_HW_STACK_PROTECTION=y`、`CONFIG_KERNEL_THREAD_SHELL_STACKS=y`、`CONFIG_LED_GPIO=y`、`CONFIG_SEGGER_RTT_SECTION_DTCM=y`、`CONFIG_SEGGER_RTT_BUFFER_SIZE_UP=4096`；`CONFIG_ETH_STM32_HAL_USE_DTCM_FOR_DMA_BUFFER`、`CONFIG_TEST_RANDOM_GENERATOR` 与 `CONFIG_CACHE_MANAGEMENT` 均未设置。
+- 工具与主机报文回归：`python -B tools/dev.py test` 116 项、114 通过、2 跳过（Windows 不允许创建符号链接），退出码 0；`python -B tools/host_tool.py selftest` 通过。
+- Twister `qemu_x86` 仿真：`python -B tools/dev.py test-firmware` 6/6 配置、70/70 用例全部通过（总耗时 447.66 s），明细：`message` 9、`router` 20、`startup` 14、`run_led` 8、`can_transport` 12、`links` 7。
+- Twister 日志告警核查：自有 C 源码 0 告警；`build.log` 存在 Zephyr `qemu_x86` 平台固有提示/告警（每套 9 行：5 行 `/sim_flash/flash_sim@0/partitions` dtc、3 行 `TEST_RANDOM_GENERATOR`、1 行 CMake 摘要；`links` 另含 1 行 `No SOURCES given to Zephyr library: drivers__entropy`，合计 10 行），均不阻塞仿真执行；`handler.log` 全部 0 告警。
+- 只读工作区检查：`deps/zephyr`、`deps/modules/hal/stm32`、`deps/modules/hal/cmsis`、`deps/modules/debug/segger` 的 `git status --short` 均为空。
+- 未执行（阻塞合并）：实板烧录与回读、PHY MDIO/ID/链路协商、固定对端 UDP 真实收发、CAN3 电气/ACK/bus-off/超时恢复、真实 D-Cache 开启下 30 min DMA 压力以及 `eth`/`can3`/`comm_router` 真实栈水位。桌面端源码未改动，桌面端测试不适用。
+
+## 历史记录：2027-01-02 生产固件与实板复验提交（`324e66b`，编译/软件/实板）
 
 - `python tools/dev.py firmware`：退出码 0，无编译告警；STM32F765VG 目标镜像 BIN 68,464 B，SHA-256 `6654023A008A3C05E60AC6ADC5009DCB1D03BB67DE334AEFC402F8D68E8D7613`；HEX SHA-256 `946C7BF01A2C46AC2BDB79B4BFDDE7242C87B4AC9F3804F6AF293186ABAB0E78`。
 - ELF `size`：text 63,736 B、data 4,720 B、bss 134,474 B；静态 RAM 139,194 B（预算 384/256 KiB）。`.config` 含 `CONFIG_ARM_MPU=y`、`CONFIG_HW_STACK_PROTECTION=y`、`CONFIG_LED=y`、`CONFIG_LED_GPIO=y`、`CONFIG_SEGGER_RTT_SECTION_DTCM=y`、`CONFIG_SEGGER_RTT_BUFFER_SIZE_UP=4096`。
