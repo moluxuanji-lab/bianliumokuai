@@ -9,7 +9,7 @@
 
 新增测试时使用模块名作为目录名，不使用里程碑或阶段编号。`tests.yaml` 是 Twister 发现测试的依据；缺少它时 Twister 会输出 “No testsuites found” 并以 0 退出，所以纳入 Twister 的套件必须带上，`tools/test_repo_contract.py` 会检查。测试源不绑定固定仿真平台。
 
-`run_led` 测试使用 `led_fake` 驱动验证调度，不验证 PE10 电气波形。为避免测试改动实际运行灯引脚，`tests/run_led/boards/bianliu_comm_f765vg.overlay` 禁用板级 `status_led`，`tests/run_led/prj.conf` 设置 `CONFIG_LED_GPIO=n`；实板测试构建应核对 `.config` 与设备树。`run_led/boards/bianliu_comm_f765vg.conf` 仅追加实板 RTT Ztest 输出配置。
+`run_led` 测试使用 `led_fake` 驱动验证调度，不验证 PE10 电气波形。为避免测试改动实际运行灯引脚，`tests/run_led/boards/bianliu_comm_f765vg.overlay` 禁用板级 `status_led`，`tests/run_led/prj.conf` 设置 `CONFIG_LED_GPIO=n`；实板测试构建应核对 `.config` 与设备树。`run_led/boards/bianliu_comm_f765vg.conf` 追加实板 RTT Ztest 输出配置并启用 `CONFIG_GPIO=y`，使测试期间板级 PC7/PD8 gpio-hogs 生效，同时保持 `CONFIG_LED_GPIO=n` 不配置 PE10。
 
 ## Twister 模块测试
 
@@ -62,7 +62,7 @@ GitHub Actions 的 `Firmware build` 先用 Zephyr 4.5.1 的 `native_sim/native/6
 - `message`（9 个用例）：帧编解码、CRC 向量与各类非法输入。
 - `router`（19 个用例）：六种来源 × 两种侧向的全部路径、来源内顺序与复制所有权、入口满与目的队列满、禁用与 readiness 丢失时的清理和代次失效、统计口径、保留 ID、参数校验与未初始化时的 `-EACCES`，以及两个来源线程交错提交时各来源内部顺序保持和失败路径的线程回收。
 - `startup`（10 个用例）：正常启动选择 1 Hz 模式、三个安全 GPIO 不可用、三个安全 GPIO 配置失败、D6 初始化失败、D6 模式设置失败，以及 Router 不可用时的 4 Hz 故障模式、无 `ready` 横幅与 Shell 响应。
-- `run_led`（6 个用例）：未初始化和非法模式、初始化失败与幂等、1 Hz/4 Hz 周期与重复设置、模式切换取消旧调度、驱动错误恢复与重试。
+- `run_led`（8 个用例）：未初始化和非法模式、初始化失败与幂等、1 Hz/4 Hz 周期与重复设置、模式切换取消旧调度、驱动错误恢复与重试，以及工作周期和模式切换中的 `led_on` 失败路径。
 
 测试钩子 `comm_router_test_reset()`/`comm_router_test_resume()` 只在 `CONFIG_ZTEST` 下编译，声明在 `firmware/include/router_test.h`；`run_led_test_reset()` 同样只在 `CONFIG_ZTEST` 下编译。
 

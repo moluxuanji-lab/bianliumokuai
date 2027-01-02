@@ -176,10 +176,12 @@ void run_led_test_reset(void)
 	k_spinlock_key_t key = k_spin_lock(&state_lock);
 
 	current_mode = RUN_LED_OFF;
-	led_is_on = false;
 	initialized = false;
 	k_spin_unlock(&state_lock, key);
 	(void)k_work_cancel_delayable_sync(&run_led_work, &sync);
+	key = k_spin_lock(&state_lock);
+	led_is_on = false;
+	k_spin_unlock(&state_lock, key);
 	(void)k_mutex_unlock(&run_led_mode_lock);
 }
 #endif

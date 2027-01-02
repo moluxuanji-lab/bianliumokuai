@@ -1,6 +1,6 @@
 # SWD/RTT 上板与台架步骤
 
-状态：**PR #12 评审修复 head `324e66b` 已完成构建、工具/QEMU 测试和隔离台架实板复验**，结果见 [VERIFICATION.md](VERIFICATION.md)：正常启动与 1 Hz、Router/安全 GPIO 故障无 `ready` 且 4 Hz、D6 不可用路径、RTT 回归、`run_led` 实板 Ztest 和独立冷上电均通过。真实过流/器件故障仍按维护者放行范围留待后续模块验收。以下旧 head 记录仅作历史依据。
+状态：**PR #12 生产固件与隔离台架实板复验对象 `324e66b` 已完成构建、工具/QEMU 测试和实板验证**，结果见 [VERIFICATION.md](VERIFICATION.md)：正常启动与 1 Hz、Router/安全 GPIO 故障无 `ready` 且 4 Hz、D6 不可用路径、RTT 回归、`run_led` 实板 Ztest 和独立冷上电均通过。后续评审修正仅更新文档、开发调试配置、`CONFIG_ZTEST` 测试代码和 `tests/run_led` 板级测试配置，未改生产固件二进制；新板测镜像已本地编译核对，未重新烧录实板。真实过流/器件故障仍按维护者放行范围留待后续模块验收。以下旧 head 记录仅作历史依据。
 
 以下步骤保留作为后续新板联调的通用步骤；其中 PR #4 已列明的外部仪表、目检与断电冷启动项目按维护者决定在该 PR 不执行，未记为通过，后续接口功能验收不受影响。
 
@@ -14,13 +14,13 @@
 8. 执行 `route enable usb off`、`route status`、`route enable usb on`，确认只改变管理开关，ready 始终为 0；重启后开关恢复启用。
 9. 从上电至本地状态可查是否 ≤3 s：2027-01-02 对 `324e66b` 完成独立冷上电复测。用户人工断电/复电，脚本检测到掉电后记录复电时刻，复电检测时 `halted=False`，未暂停/复位/重启目标；RTT 启动横幅完整出现，`status` 返回 `uptime_ms=180`，检测到复电到状态响应 126.176 ms，`RCC_CSR=0x0E000000`（POR/BOR/PIN），满足 ≤3 s。此前 Trial 4 的 177.665 ms 是 SWD 重连观测，不作为独立冷上电证据。
 
-## 2027-01-02 当前评审修复 head 实板复验（`324e66b`）
+## 2027-01-02 生产固件/实板复验提交（`324e66b`）
 
-- 烧录与回读：68,464 B 生产 BIN，SHA-256 `6654023A008A3C05E60AC6ADC5009DCB1D03BB67DE334AEFC402F8D68E8D7613`，独立 `savebin` 回读一致；`FLASH_OPTCR=0xFFFFAAFD` 未修改；运行期 `CCR=0x00040200`。
+- 烧录与回读：68,464 B 生产 BIN，SHA-256 `6654023A008A3C05E60AC6ADC5009DCB1D03BB67DE334AEFC402F8D68E8D7613`，独立 `savebin` 回读一致；`FLASH_OPTCR=0xFFFFAAFD` 未修改。同轮回读时 J-Link 以 connect-under-reset 停于复位向量（`PC=0x08005614`、`PSP=0`，`soc_early_init_hook()` 尚未执行），此时读取 `CCR=0x00040200`（DC/IC 为 0，仅 BP 置位）；当前构建未启用 `CONFIG_CACHE_MANAGEMENT`，DC/IC 保持 0。该读法仅代表复位态，不是运行期缓存检查；后续启用缓存后应在启动后、无 connect-under-reset 状态下读取 `0xE000ED14`（确认 `PSP != 0` 或 PC 位于线程代码）再核对 DC/IC。
 - 正常启动与 RTT：连续 3 轮复位启动均为 `Bianliu 0.1.0: ready`、`D6 running blink at 1 Hz`；每轮 9 条 Shell 命令（`version`、`status`、`route status`、`route stats`、`kernel thread stacks`、USB off/status/on/status）全部匹配；恢复生产镜像后再次复核通过。
 - PE10：正常 1 Hz 采样 180 点/11 边沿，模式 `[1]`，半周期均值 500.322 ms；故障 4 Hz 采样 495～497 点、24 边沿，模式 `[2]`，均值约 125.1～125.2 ms。
 - 启动故障：调试器注入 Router 失败（`comm_router_init` 返回 `-EINVAL`）和安全 GPIO 配置失败（`board_gpio_configure` 返回 `-EIO`）时，`run_led_set_mode` 均收到 `RUN_LED_FAULT`，RTT 无 `ready`、有故障日志与 `D6 blinks at 4 Hz`；注入 D6 初始化失败（`run_led_init` 返回 `-ENODEV`）时 RTT 为 `initialization fault; D6 unavailable`、无 `ready`、PE10 无翻转。
-- `run_led` 实板 Ztest：36,648 B 测试镜像回读一致；`pass = 6, fail = 0, skip = 0, total = 6`（3.488 s）；`.config` 为 `CONFIG_LED_FAKE=y`、`CONFIG_LED_GPIO` 未设置，设备树 `status_led` 为 disabled，测试启动不配置 PE10。
+- `run_led` 实板 Ztest（`324e66b` 镜像）：36,648 B 测试镜像回读一致；`pass = 6, fail = 0, skip = 0, total = 6`（3.488 s）；`.config` 为 `CONFIG_LED_FAKE=y`、`CONFIG_LED_GPIO` 未设置、`CONFIG_GPIO` 未设置，设备树 `status_led` 为 disabled，测试启动不配置 PE10。新评审后板级配置增加 `CONFIG_GPIO=y`，测试补充为 8 个用例并修正重置顺序与原子事件计数，本地重编 BIN 42,164 B（SHA-256 `B21310006AF27B7BF75740A316D540E929A7E4D21AB157574056E059984DAA22`），`.config` 为 `CONFIG_GPIO=y`、`CONFIG_GPIO_HOGS=y`、`CONFIG_LED_GPIO` 未设置，DTS `status_led` disabled 且包含 PC7/PD8 gpio-hogs，ELF 包含 `gpio_hogs_init`、不含 `led_gpio_init`；新测试镜像未重新实板执行。
 - 独立冷上电：掉电检测到复电检测间隔约 6.63 s（用户人工断电时间）；复电检测 `halted=False`，37 ms 内 RTT 完整启动横幅，`status` 响应 `uptime_ms=180`，检测复电到完整 `status` 响应 126.176 ms；无调试器恢复动作。
 
 ## 2027-01-02 PR #12 历史实板记录（旧 head，不替代当前提交）
@@ -31,14 +31,14 @@
 - 构建：`firmware/prj.conf` 设置 `CONFIG_SEGGER_RTT_SECTION_DTCM=y`、`CONFIG_SEGGER_RTT_BUFFER_SIZE_UP=4096`。旧 `b8aaff9` BIN 68,152 B，SHA-256 `CF413CA07BFDB58C798A36C3C19DC84616ACBC32B682A3ED34A436A389F14DDE`；map：`.dtcm_data @ 0x20000000`，`_acDownBuffer=0x20000000`、`_acUpBuffer=0x20000010`、`_SEGGER_RTT=0x20001010`，DTCM 共 4,280 B。该哈希和布局属于旧 head；当前 head 已重新构建、烧录、回读，见上节。
 - RTT 回归：旧 `b8aaff9` 连续 3 轮，每轮执行 `version`、`status`、`route status`、`route stats`、`kernel thread stacks`、`route enable usb off`、`route status`、`route enable usb on`、`route status`。第 1、3 轮 Logger 文件完整匹配 9 条命令/响应和提示符；第 2 轮 Logger 捕获文件漏了部分回显/一条即时回复，但目标 `_acUpBuffer` 转储包含全部响应、正确回显和延迟日志，后续状态改变。三轮目标侧输出均完整，`route stats` 959 字符、六口计数全零。当前 head 已按上节重新完成 3 轮回归。
 - 开关与复位：`usb off` 后 `usb enabled=0 ready=0`，其余五口 enabled=1；`on` 后恢复 enabled=1。关闭后复位，`status` 再次显示 `usb enabled=1 ready=0`。
-- **CCR 读取的正确解释**：旧日志记录 `CCR=0x00040210`。按本工程 CMSIS `core_cm7.h`，DC 为 bit 16、IC 为 bit 17、BP 为 bit 18；`0x00040210 & 0x00030000 == 0`，即该次读取中 D-Cache 和 I-Cache 均未使能，仅 BP（bit 18）置位。同批日志里的 RTT 控制块在 `0x20020410`，对应旧 `df9b066` 布局。因此现有证据不能证明“缓存开启下完成回归”，也不足以把旧回显归因于 D-Cache；DTCM 配置应表述为消除未来开启缓存时的一致性风险，而非已验证缓存开启场景。若需声明缓存开启结果，必须补同一镜像运行期 `CCR` 的 DC/IC=1、RTT 地址和命令回归记录。
+- **CCR 读取的正确解释**：旧日志记录 `CCR=0x00040210`。按本工程 CMSIS `core_cm7.h`，DC 为 bit 16、IC 为 bit 17、BP 为 bit 18；`0x00040210 & 0x00030000 == 0`，即该次读取中 D-Cache 和 I-Cache 均未使能，仅 BP（bit 18）置位。同批日志里的 RTT 控制块在 `0x20020410`，对应旧 `df9b066` 布局。因此现有证据不能证明“缓存开启下完成回归”，也不足以把旧回显归因于 D-Cache；DTCM 配置应表述为消除未来开启缓存时的一致性风险，而非已验证缓存开启场景。若需声明缓存开启结果，必须补同一镜像启动后、无 connect-under-reset（确认 `PSP != 0` 或 PC 位于线程代码）时读取的 `CCR`（DC/IC=1）、RTT 地址和命令回归记录。
 - **StrongCheck 与旧环**：旧 `df9b066` 及测试镜像的 `.rtt_buff_data` 为 NOLOAD，热复位后 RAM 可保留旧环；生产 DTCM 镜像的 `.dtcm_data` 由启动代码从 Flash 拷贝到 `0x20000000`，会覆盖旧环和控制块。因此“热复位保留旧 ring”只适用于旧自定义段/测试镜像，不适用于经过该启动路径的当前生产镜像。采集时应按当前 ELF/map 定位控制块，并以新启动横幅作为基线。
 - **冷上电 Trial 4 的边界**：该轮是人工断电后通过 SWD 重连恢复的观测，日志显示 `halted=true, restarted=true`，脚本调用了 `link.restart()`；177.665 ms 从重连算起，不是复电起点。不能据此推断“复电到可查 <1 s”；当前 head 已按上节重新完成独立冷上电复测。
 
 ### `run_led` 与 PE10 历史实板记录（`df9b066`/`b8aaff9`）
 
 - 旧 `df9b066` 生产镜像：PE10 正常 1 Hz 采样 151 点、9 次边沿，按 216 MHz 折算半周期均值 499.199 ms（范围 469.559～530.627 ms）；故障 4 Hz 由 GDB 硬件断点令启动期 `comm_router_init()` 返回 -11，日志含 `Router initialization failed`、`D6 fault blink at 4 Hz`，ODR 半周期均值 125.087 ms（111.297～130.916 ms）。这是调试器注入结论，不代表真实过流保护已实现，也不是示波器电气波形；真实安全事件触发仍未验证。
-- 旧 `df9b066` 上 `run_led` 实板 Ztest 使用 `led_fake`，6 项全部通过（`pass=6, fail=0, skip=0`，耗时 3.488 s），覆盖 1 Hz、4 Hz、重复设置、模式切换及驱动错误恢复。旧测试镜像仍启用了板级 `/leds/status-led` 和 `CONFIG_LED_GPIO=y`，启动时会配置 PE10。当前修复已通过 `tests/run_led/boards/bianliu_comm_f765vg.overlay` 禁用 `status_led` 并设置 `CONFIG_LED_GPIO=n`，当前 head 实板 Ztest 也已在 PE10 未配置的镜像上 6/6 通过。
+- 旧 `df9b066` 上 `run_led` 实板 Ztest 使用 `led_fake`，6 项全部通过（`pass=6, fail=0, skip=0`，耗时 3.488 s），覆盖 1 Hz、4 Hz、重复设置、模式切换及驱动错误恢复。旧测试镜像仍启用了板级 `/leds/status-led` 和 `CONFIG_LED_GPIO=y`，启动时会配置 PE10。`324e66b` 已通过 `tests/run_led/boards/bianliu_comm_f765vg.overlay` 禁用 `status_led` 并设置 `CONFIG_LED_GPIO=n`，实板 Ztest 也在 PE10 未配置的镜像上 6/6 通过。
 - 旧 `df9b066` 与 `b8aaff9` 的生产启动日志来自旧 `main.c` 内联路径；当前 head 已改为 `startup.c` 统一判定并在故障时禁止打印 `ready`，当前 head 的正常与故障路径已在实板复验。
 
 ## 2027-01-01 `main` 实板记录

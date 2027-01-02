@@ -8,7 +8,10 @@
       "cwd": "${workspaceFolder}",
       "program": "${workspaceFolder}/build/primary/zephyr/zephyr.elf",
       "svdPath": "",
-      "miDebuggerPath": "${config:zephyr-workbench.sdk}\\gnu\\arm-zephyr-eabi\\bin\\arm-zephyr-eabi-gdb.exe",
+      "miDebuggerPath": "${config:zephyr-workbench.sdk}/gnu/arm-zephyr-eabi/bin/arm-zephyr-eabi-gdb",
+      "windows": {
+        "miDebuggerPath": "${config:zephyr-workbench.sdk}\\gnu\\arm-zephyr-eabi\\bin\\arm-zephyr-eabi-gdb.exe"
+      },
       "debugServerArgs": "debugserver --build-dir \"${workspaceFolder}/build/primary\" --runner jlink --gdb-port 2331",
       "gdbTarget": "localhost:2331",
       "gdbMode": "attach"
