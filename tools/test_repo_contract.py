@@ -517,7 +517,6 @@ class RepositoryContract(unittest.TestCase):
                      "`prototype/`", "`desktop/`", "`desktop/third_party/`"):
             self.assertIn(path, readme)
         self.assertIn("MIT License", readme)
-        self.assertIn("qt6.natvis", readme)
         desktop_readme = self.read("desktop/README.md")
         self.assertIn(PROJECT_LICENSE, desktop_readme)
         self.assertIn("third_party/", desktop_readme)
@@ -526,8 +525,7 @@ class RepositoryContract(unittest.TestCase):
         self.assertIn("MIT License", upstream)
         self.assertIn(PROJECT_LICENSE, upstream)
         self.assertIn("third_party/", upstream)
-        self.assertIn("qt6.natvis", upstream)
-        third_party = self.read("desktop/third_party/ElaWidgetTools/LICENSE")
+        third_party = self.read("desktop/third_party/Fluent-Qt/LICENSE")
         self.assertIn("MIT License", third_party)
         self.assertIn("Permission is hereby granted, free of charge", third_party)
 
@@ -718,7 +716,7 @@ class LicenseContractFixtures(unittest.TestCase):
             "tests/README.md": "# docs\n",
             "prototype/DESIGN_SPEC.md": "# docs\n",
             "tools/values.json": "{}\n",
-            "desktop/third_party/ElaWidgetTools/ElaWidgetTools/Thing.cpp": "",
+            "desktop/third_party/Fluent-Qt/app/main.cpp": "",
             "desktop/assets/icon.png": "",
             "firmware/assets/font.ttf": "",
             "tools/.gitkeep": "",

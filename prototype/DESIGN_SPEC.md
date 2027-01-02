@@ -7,7 +7,7 @@
 
 - 直接用任意现代浏览器（Edge / Chrome / Firefox）双击打开 [index.html](file:///c:/Users/Administrator/Project/FireSystem/bianliumokuai/prototype/index.html)（`file://` 协议即开即用）。
 - **零外部依赖**：不包含任何 CDN 样式、在线字体或外部 JS；所有图标、拓扑与图表均使用内联 SVG。
-- **暂未修改 `desktop/` C++ 代码**：本原型用于交互与架构评审，定稿后按第 5 节映射表迁移至 `desktop/` 下的 Qt 6.12 + `ElaWidgetTools` 工程。
+- **原型基于已移除的 ElaWidgetTools 编写**：本原型用于交互与架构评审；第 2、3、5 节中的组件与路径为历史映射记录。`desktop/` 现已改用 calvinhxx/Fluent-Qt（见 `desktop/UPSTREAM.md`），定稿迁移时应以 Fluent-Qt 控件重新映射。
 
 ## 2. 视觉系统（1:1 对齐 `ElaWidgetTools`）
 

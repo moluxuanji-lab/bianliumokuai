@@ -2,15 +2,15 @@
 #ifndef COMM_BOARD_DESKTOP_MAIN_WINDOW_H
 #define COMM_BOARD_DESKTOP_MAIN_WINDOW_H
 
-#include "ElaWindow.h"
+#include "view/shell/GalleryWindow.h"
 
-class MainWindow : public ElaWindow
-{
-    Q_OBJECT
-
+// Product entry window: the complete upstream Fluent-Qt Gallery shell.
+class MainWindow : public fluent::gallery::GalleryWindow {
 public:
-    explicit MainWindow(QWidget* parent = nullptr);
-    ~MainWindow() override = default;
+    explicit MainWindow(QWidget* parent = nullptr)
+        : fluent::gallery::GalleryWindow(parent)
+    {
+    }
 };
 
 #endif // COMM_BOARD_DESKTOP_MAIN_WINDOW_H
