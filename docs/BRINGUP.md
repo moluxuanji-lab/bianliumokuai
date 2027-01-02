@@ -28,18 +28,18 @@
 ### RTT DTCM + 4 KiB 上行缓冲（`b8aaff9`）
 
 - 背景：旧 `df9b066` 的 `CONFIG_SEGGER_RTT_SECTION_CUSTOM=y` 把 RTT 放在可缓存 SRAM0 的 `.rtt_buff_data`（NOLOAD），控制块和上下行环共享 cache line 且无 cache 维护；上行环仅 1024 B，Shell 突发输出会实际丢数据。该布局在 Cortex-M7 D-Cache 开启时确实存在一致性风险，因此迁移到非缓存 DTCM，并将上行环扩大到 4096 B。
-- 构建：`firmware/prj.conf` 设置 `CONFIG_SEGGER_RTT_SECTION_DTCM=y`、`CONFIG_SEGGER_RTT_BUFFER_SIZE_UP=4096`。旧 `b8aaff9` BIN 68,152 B，SHA-256 `CF413CA07BFDB58C798A36C3C19DC84616ACBC32B682A3ED34A436A389F14DDE`；map：`.dtcm_data @ 0x20000000`，`_acDownBuffer=0x20000000`、`_acUpBuffer=0x20000010`、`_SEGGER_RTT=0x20001010`，DTCM 共 4,280 B。该哈希和布局属于旧 head；当前 head 已重新构建、烧录、回读，见上节。
-- RTT 回归：旧 `b8aaff9` 连续 3 轮，每轮执行 `version`、`status`、`route status`、`route stats`、`kernel thread stacks`、`route enable usb off`、`route status`、`route enable usb on`、`route status`。第 1、3 轮 Logger 文件完整匹配 9 条命令/响应和提示符；第 2 轮 Logger 捕获文件漏了部分回显/一条即时回复，但目标 `_acUpBuffer` 转储包含全部响应、正确回显和延迟日志，后续状态改变。三轮目标侧输出均完整，`route stats` 959 字符、六口计数全零。当前 head 已按上节重新完成 3 轮回归。
+- 构建：`firmware/prj.conf` 设置 `CONFIG_SEGGER_RTT_SECTION_DTCM=y`、`CONFIG_SEGGER_RTT_BUFFER_SIZE_UP=4096`。旧 `b8aaff9` BIN 68,152 B，SHA-256 `CF413CA07BFDB58C798A36C3C19DC84616ACBC32B682A3ED34A436A389F14DDE`；map：`.dtcm_data @ 0x20000000`，`_acDownBuffer=0x20000000`、`_acUpBuffer=0x20000010`、`_SEGGER_RTT=0x20001010`，DTCM 共 4,280 B。该哈希和布局属于旧 head；`324e66b` 已重新构建、烧录、回读，见上节。
+- RTT 回归：旧 `b8aaff9` 连续 3 轮，每轮执行 `version`、`status`、`route status`、`route stats`、`kernel thread stacks`、`route enable usb off`、`route status`、`route enable usb on`、`route status`。第 1、3 轮 Logger 文件完整匹配 9 条命令/响应和提示符；第 2 轮 Logger 捕获文件漏了部分回显/一条即时回复，但目标 `_acUpBuffer` 转储包含全部响应、正确回显和延迟日志，后续状态改变。三轮目标侧输出均完整，`route stats` 959 字符、六口计数全零。`324e66b` 已按上节重新完成 3 轮回归。
 - 开关与复位：`usb off` 后 `usb enabled=0 ready=0`，其余五口 enabled=1；`on` 后恢复 enabled=1。关闭后复位，`status` 再次显示 `usb enabled=1 ready=0`。
 - **CCR 读取的正确解释**：旧日志记录 `CCR=0x00040210`。按本工程 CMSIS `core_cm7.h`，DC 为 bit 16、IC 为 bit 17、BP 为 bit 18；`0x00040210 & 0x00030000 == 0`，即该次读取中 D-Cache 和 I-Cache 均未使能，仅 BP（bit 18）置位。同批日志里的 RTT 控制块在 `0x20020410`，对应旧 `df9b066` 布局。因此现有证据不能证明“缓存开启下完成回归”，也不足以把旧回显归因于 D-Cache；DTCM 配置应表述为消除未来开启缓存时的一致性风险，而非已验证缓存开启场景。若需声明缓存开启结果，必须补同一镜像启动后、无 connect-under-reset（确认 `PSP != 0` 或 PC 位于线程代码）时读取的 `CCR`（DC/IC=1）、RTT 地址和命令回归记录。
 - **StrongCheck 与旧环**：旧 `df9b066` 及测试镜像的 `.rtt_buff_data` 为 NOLOAD，热复位后 RAM 可保留旧环；生产 DTCM 镜像的 `.dtcm_data` 由启动代码从 Flash 拷贝到 `0x20000000`，会覆盖旧环和控制块。因此“热复位保留旧 ring”只适用于旧自定义段/测试镜像，不适用于经过该启动路径的当前生产镜像。采集时应按当前 ELF/map 定位控制块，并以新启动横幅作为基线。
-- **冷上电 Trial 4 的边界**：该轮是人工断电后通过 SWD 重连恢复的观测，日志显示 `halted=true, restarted=true`，脚本调用了 `link.restart()`；177.665 ms 从重连算起，不是复电起点。不能据此推断“复电到可查 <1 s”；当前 head 已按上节重新完成独立冷上电复测。
+- **冷上电 Trial 4 的边界**：该轮是人工断电后通过 SWD 重连恢复的观测，日志显示 `halted=true, restarted=true`，脚本调用了 `link.restart()`；177.665 ms 从重连算起，不是复电起点。不能据此推断“复电到可查 <1 s”；`324e66b` 已按上节重新完成独立冷上电复测。
 
 ### `run_led` 与 PE10 历史实板记录（`df9b066`/`b8aaff9`）
 
 - 旧 `df9b066` 生产镜像：PE10 正常 1 Hz 采样 151 点、9 次边沿，按 216 MHz 折算半周期均值 499.199 ms（范围 469.559～530.627 ms）；故障 4 Hz 由 GDB 硬件断点令启动期 `comm_router_init()` 返回 -11，日志含 `Router initialization failed`、`D6 fault blink at 4 Hz`，ODR 半周期均值 125.087 ms（111.297～130.916 ms）。这是调试器注入结论，不代表真实过流保护已实现，也不是示波器电气波形；真实安全事件触发仍未验证。
 - 旧 `df9b066` 上 `run_led` 实板 Ztest 使用 `led_fake`，6 项全部通过（`pass=6, fail=0, skip=0`，耗时 3.488 s），覆盖 1 Hz、4 Hz、重复设置、模式切换及驱动错误恢复。旧测试镜像仍启用了板级 `/leds/status-led` 和 `CONFIG_LED_GPIO=y`，启动时会配置 PE10。`324e66b` 已通过 `tests/run_led/boards/bianliu_comm_f765vg.overlay` 禁用 `status_led` 并设置 `CONFIG_LED_GPIO=n`，实板 Ztest 也在 PE10 未配置的镜像上 6/6 通过。
-- 旧 `df9b066` 与 `b8aaff9` 的生产启动日志来自旧 `main.c` 内联路径；当前 head 已改为 `startup.c` 统一判定并在故障时禁止打印 `ready`，当前 head 的正常与故障路径已在实板复验。
+- 旧 `df9b066` 与 `b8aaff9` 的生产启动日志来自旧 `main.c` 内联路径；PR #12 已改为 `startup.c` 统一判定并在故障时禁止打印 `ready`，`324e66b` 的正常与故障路径已在实板复验。
 
 ## 2027-01-01 `main` 实板记录
 
@@ -62,7 +62,7 @@
 - PH0 的 8 MHz 幅度、边沿及上电稳定性；D6/PE10、PC7/PC6、PD8、PE4 在上电、NRST 和空闲状态下的波形与毛刺。
 - PC7/VBUS_EN 及其后级、PC6、PD8、PE4 的静态电压；D6 极性和实际亮灭目检。
 - VCAP1/VCAP2 电容参数、直流电压和纹波。
-- 真实断电冷启动到首次可查询状态的外部计时；现有 1.181 s 是 J-Link 受控复位且含主机启停开销，不是断电冷启动证据。PR #12 当前 head 已另行完成独立冷上电复测，见上节；本条保留为 PR #4 历史不检项。
+- 真实断电冷启动到首次可查询状态的外部计时；现有 1.181 s 是 J-Link 受控复位且含主机启停开销，不是断电冷启动证据。PR #12 实板复验提交 `324e66b` 已另行完成独立冷上电复测，见上节；本条保留为 PR #4 历史不检项。
 
 ## 后续接口阶段验收
 

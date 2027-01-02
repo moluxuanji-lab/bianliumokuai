@@ -14,7 +14,7 @@
 - 当前评审修复内容：合入 `main` 的 `startup.c`/`tests/startup` 重构，`startup` 负责故障判定和启动横幅，`run_led` 负责 D6 调度；失败时不打印 `ready`。`tests/run_led` 在 `bianliu_comm_f765vg` 下通过 `boards/bianliu_comm_f765vg.overlay` 禁用 `status_led`，设置 `CONFIG_LED_GPIO=n` 并保留 `CONFIG_GPIO=y` 供板级 PC7/PD8 gpio-hogs 使用，测试镜像不配置实际 PE10；在 QEMU 测试中同样仅使用 `led_fake`，事件计数使用原子访问，测试重置先同步取消延迟工作再清理状态；`firmware/.vscode/launch.json` 为 Windows 提供 `.exe` 覆盖，Unix 默认使用无扩展名路径。
 - `tests/run_led` 的 `bianliu_comm_f765vg` 目标测试镜像（`324e66b` 实板记录）：BIN 36,648 B，SHA-256 `B6BF9B27DBA3035A07C00FC1A4A0DCD1A4BE98DCFFA9778DAB5BDD72259B13B1`；烧录回读 SHA-256 一致。该镜像 `.config` 为 `CONFIG_LED_FAKE=y`、`# CONFIG_LED_GPIO is not set`、`# CONFIG_GPIO is not set`，设备树中 `status_led` 为 `disabled` 且 `led0` 指向 `run_led_test`；实板 Ztest 6/6 通过（`pass = 6, fail = 0, skip = 0, total = 6`，耗时 3.488 s），测试启动未配置 PE10。新评审后板级配置增加 `CONFIG_GPIO=y`，测试补充为 8 个用例并修正重置顺序与原子事件计数，本地重新构建 BIN 42,164 B，SHA-256 `B21310006AF27B7BF75740A316D540E929A7E4D21AB157574056E059984DAA22`；`.config` 为 `CONFIG_GPIO=y`、`CONFIG_GPIO_HOGS=y`、`# CONFIG_LED_GPIO is not set`，设备树 `status_led` 仍为 `disabled` 且 `led0` 指向 `run_led_test`，ELF 含 `gpio_hogs_init`、无 `led_gpio_init`；该新测试镜像未重新烧录实板。
 - 实板烧录与回读（J-Link Commander，SWD 1000 kHz，STM32F765VGT6）：`loadfile` 擦除/编程/`Program & Verify` 通过；独立只读回读应用 Flash 68,464 B，SHA-256 `6654023A008A3C05E60AC6ADC5009DCB1D03BB67DE334AEFC402F8D68E8D7613`，与构建 BIN 一致。烧录前后 `FLASH_OPTCR=0xFFFFAAFD` 未修改。同轮回读时 J-Link 以 connect-under-reset 停于复位向量（`PC=0x08005614`、`PSP=0`，`soc_early_init_hook()` 尚未执行），此时读取 `CCR=0x00040200`（DC/IC 为 0，仅 BP 置位）；当前构建未启用 `CONFIG_CACHE_MANAGEMENT`，DC/IC 保持 0。该值是复位态寄存器读取，不是运行期缓存检查；后续启用缓存时，应在启动后、无 connect-under-reset 状态下读取 `0xE000ED14`（确认 `PSP != 0` 或 PC 位于线程代码）再核对 DC/IC。
-- 实板正常启动与 RTT 回归：当前 head 连续 3 轮复位，每轮启动横幅含 `Bianliu 0.1.0: ready`、`D6 running blink at 1 Hz`，随后 `version`、`status`、`route status`、`route stats`、`kernel thread stacks`、USB off/on/status 共 9 条命令均在目标侧完整匹配；最终恢复生产镜像后再次复核启动与 9 条命令通过。三轮均为直接 SWD RTT 读取，未依赖 Logger 文件尾部判读。
+- 实板正常启动与 RTT 回归：`324e66b` 连续 3 轮复位，每轮启动横幅含 `Bianliu 0.1.0: ready`、`D6 running blink at 1 Hz`，随后 `version`、`status`、`route status`、`route stats`、`kernel thread stacks`、USB off/on/status 共 9 条命令均在目标侧完整匹配；最终恢复生产镜像后再次复核启动与 9 条命令通过。三轮均为直接 SWD RTT 读取，未依赖 Logger 文件尾部判读。
 - 实板 PE10 正常 1 Hz：J-Link Commander 采样 180 点/11 次边沿，`current_mode=1`，半周期均值 500.322 ms（498.452～502.609 ms）；pylink 运行期采样 499 点/6 次边沿，模式 `[1]`，均值 500.074 ms（497.070～502.904 ms）。
 - 实板故障注入——Router 初始化失败：GDB 硬件断点令 `comm_router_init()` 返回 `-EINVAL`，`run_led_set_mode` 收到 `RUN_LED_FAULT`（实参 2），`current_mode=2`；RTT 输出 `Router initialization failed`、`Bianliu 0.1.0: initialization fault; D6 blinks at 4 Hz`，不含 `ready`；PE10 采样 495 点/24 次边沿，模式 `[2]`，半周期均值 125.240 ms（120.093～130.420 ms）。
 - 实板故障注入——安全 GPIO 配置失败：GDB 硬件断点令 `board_gpio_configure()` 返回 `-EIO`，`run_led_set_mode` 收到 `RUN_LED_FAULT`（实参 2），`current_mode=2`；RTT 输出 `Safety GPIO initialization failed`、`initialization fault; D6 blinks at 4 Hz`，不含 `ready`；PE10 采样 497 点/24 次边沿，模式 `[2]`，均值 125.096 ms（119.877～130.293 ms）。
@@ -31,14 +31,14 @@
 - 开关与复位：off 后 `usb enabled=0 ready=0`、其余五口 enabled=1；on 后 `usb enabled=1 ready=0`；关闭后复位，`status` 再次为 `usb enabled=1 ready=0`。
 - **CCR 解释更正**：旧记录写 `CCR=0x00040210` 表示“D-Cache/I-Cache 仍启用”，与寄存器位定义相反。按本工程 CMSIS `core_cm7.h`，DC 为 bit 16、IC 为 bit 17、BP 为 bit 18；`0x00040210 & 0x00030000 == 0`，DC/IC 均为 0，仅 BP 置位。且同批原始日志读取的 RTT 控制块地址为 `0x20020410`，对应旧 `df9b066` 布局。现有证据不能证明缓存开启条件下的回归，也不足以把旧回显归因于 D-Cache。DTCM 迁移消除了未来开启缓存时的一致性风险，但当前不宣称已验证 DC/IC 开启场景；若要声明该场景，需补同一镜像启动后、无 connect-under-reset（确认 `PSP != 0` 或 PC 位于线程代码）的 CCR（DC/IC=1）读取、RTT 地址和命令回归记录。
 - **StrongCheck 与旧 ring**：旧 `df9b066` 和测试镜像的 `.rtt_buff_data` 为 NOLOAD，热复位后 RAM 可能保留旧环；生产 DTCM 镜像的 `.dtcm_data` 由启动代码从 Flash 拷入 `0x20000000`，会覆盖旧环和控制块。采集时应按当前 ELF/map 定位控制块，并以新启动横幅作为统计基线。
-- **冷上电 Trial 4 边界**：`cold-power-trial4-events.log` 记录重连时 `halted=true, restarted=true`，脚本调用了 `link.restart()`；177.665 ms 从重连算起，7 次尝试平均间隔不能约束最长盲区。该轮只能标为“人工断电后 SWD 重连恢复至状态回复”的观测，不能用于 SRS NFR-002 独立冷上电耗时；当前 head 已按上节重新完成独立冷上电复测。
+- **冷上电 Trial 4 边界**：`cold-power-trial4-events.log` 记录重连时 `halted=true, restarted=true`，脚本调用了 `link.restart()`；177.665 ms 从重连算起，7 次尝试平均间隔不能约束最长盲区。该轮只能标为“人工断电后 SWD 重连恢复至状态回复”的观测，不能用于 SRS NFR-002 独立冷上电耗时；`324e66b` 已按上节重新完成独立冷上电复测。
 
 ### `run_led` 与 PE10 历史实板结果（`df9b066`/`b8aaff9`）
 
 - 旧 `df9b066` 生产镜像正常 1 Hz：180 点/11 次边沿（后续 `b8aaff9` 复测）及早期 151 点/9 次边沿，半周期均值约 499.6 ms/499.2 ms；PC7/PD8 为低、PC6 过流输入为高。
 - 旧 `df9b066` 故障 4 Hz：GDB 硬件断点令启动期 `comm_router_init()` 返回 `-EINVAL`，日志含 `Router initialization failed`、`D6 fault blink at 4 Hz`，ODR 半周期均值约 125.1 ms。该结果是调试器注入，不代表真实过流保护已实现，也不是示波器电气波形；真实安全事件触发仍未验证。
 - 旧 `df9b066` 上 `run_led` 实板 Ztest 使用 `led_fake`，6 项全部通过（`pass=6, fail=0, skip=0`，耗时 3.488 s）。该旧测试镜像仍启用板级 `status-led` 与 `CONFIG_LED_GPIO=y`，启动时会配置 PE10；`324e66b` 已通过板级 overlay 和 `CONFIG_LED_GPIO=n` 隔离，并在 PE10 未配置的镜像上 6/6 通过，详见上节。
-- 旧 `df9b066`/`b8aaff9` 的启动横幅来自旧 `main.c` 内联路径；当前 head 已改为 `startup.c` 统一判定，旧日志不替代当前提交复验。
+- 旧 `df9b066`/`b8aaff9` 的启动横幅来自旧 `main.c` 内联路径；PR #12 已改为 `startup.c` 统一判定，旧日志不替代当前提交复验。
 - 2026-12-31 历史基线：BIN 63,880 B/HEX SHA-256 `2C91BE...F6096`；旧自定义 RTT 段的回显/捕获取证保留在 `build/rtt-investigation/rtt-root-cause-report.md`（未跟踪）。原报告中对 `CCR=0x00040210` 位定义及“热复位普遍保留旧环”的推断已按本记录更正：该值是 DC/IC 均关闭，且 NOLOAD 保留只适用于旧自定义段/测试镜像。
 
 ## 2027-01-01 `main` 历史验证（PR #4，`2663ce5`）
@@ -47,20 +47,20 @@
 - STM32F765VG 目标镜像构建成功，设备树/Kconfig 无错误或配置警告。目标启用 MPU 硬件栈保护。
 - 开发 BIN 60,600 B；静态 RAM 134,723 B（text 60,220 / data 364 / bss 134,359），均小于 384/256 KiB 预算。CI `zephyr.bin` SHA-256 为 `597226A996230E904F1526B37E9C074F36649C71E2A8B2A57BB8B817D0F3DA38`，`zephyr.hex` SHA-256 为 `B2A803BE34C3536C57DE9BC2A6333E6CE45587FC6348CB99DF65A592096C2BF8`。
 - 已检查 Zephyr、STM32 HAL、CMSIS 和 SEGGER 的 Git 工作树均无改动。Zephyr 工作区保持只读；基线文件未修改。
-- 当时软件回归使用 `native_sim/native/64`，精确提交的 CI #53025115838 全绿：`message` 9/9、`router` 14/14、`startup` 11/11、桌面端 `ctest` 1/1、工具脚本 50/50。该记录是 `main` 历史基线；PR #12 合入后测试数量与用例以当前 head 记录为准。
+- 当时软件回归使用 `native_sim/native/64`，精确提交的 CI #53025115838 全绿：`message` 9/9、`router` 14/14、`startup` 11/11、桌面端 `ctest` 1/1、工具脚本 50/50。该记录是 `main` 历史基线；PR #12 合入后测试数量与用例以当前提交记录为准。
 - 当时实板验收：J-Link/SWD 对 60,600 B 镜像执行擦除、编程和 `Program & Verify`；另起只读会话以 15 段 `CPU_ReadMem` 回读 60,600 B 与 CI BIN 逐字节一致。RTT 正常路径核对启动横幅、六口状态、`tx_queue`/`tx_enqueued`、栈水位和 USB 管理开关；GPIO 寄存器确认 PC7=0、PD8=0、PC6=1、PE10 约每 500 ms 翻转。`bd90a57` 的时钟、复位原因和 SWD-only 复用等完整台架记录仅作为历史证据保留，不替代当前提交复验。PR #4 已列出的外部仪表、目检与断电计时项目由维护者明确决定本轮不检，保持未验证且不阻塞；后续接口功能验收不受此决定影响。
 
 ## 可复现验证
 
 - 在仓库根目录执行 `python tools/dev.py firmware`；确认构建告警为 0，并检查 `firmware/build/primary/zephyr/zephyr.map` 与 ELF 符号：`.dtcm_data @ 0x20000000`、`_acDownBuffer=0x20000000`、`_acUpBuffer=0x20000010`、`_SEGGER_RTT=0x20001010`。
 - `python tools/dev.py test` 应保持 107 通过、2 个 Windows symlink 跳过（共 109 项）。`python tools/dev.py test-firmware` 应执行四套 46 个用例并全部通过。
-- 烧录当前构建的 `firmware/build/primary/zephyr/zephyr.hex` 并独立回读；当前 head 的 BIN/HEX 哈希见上。实板记录必须注明当前提交和镜像哈希。
+- 烧录当前构建的 `firmware/build/primary/zephyr/zephyr.hex` 并独立回读；当前构建的 BIN/HEX 哈希见上。实板记录必须注明当前提交和镜像哈希。
 - RTT 验收脚本在每轮复位后先记录新启动日志基线，执行全部 9 条命令并保存原始输出；若 JLinkRTTLogger 文件缺字或尾部异常，使用 J-Link `savebin` 转储 `_acUpBuffer`（4096 B @ `0x20000010`），按控制块 WrOff/RdOff 环形还原并核对。证据归入被忽略的 `build/`，不提交进分支。
 - `run_led` 实板 Ztest 构建前核对 `.config` 无 `CONFIG_LED_GPIO=y`，设备树中 `status_led` 为 disabled，确认测试启动不配置 PE10；同时核对 `CONFIG_GPIO=y`/`CONFIG_GPIO_HOGS=y` 使板级 PC7/PD8 gpio-hogs 在测试期间生效。使用 `led_fake` 验证调度，PE10 电气行为另行采样。
 
 ## 维护者明确不检项（未验证，不阻塞 PR #4）
 
-维护者于 2027-01-01 明确不再检查 PH0 物理波形、GPIO 静态电压/上电毛刺、D6 目检、真实断电冷启动计时，以及 VCAP 电容参数/电压/纹波。以上项目未执行或数值未取得，不由本次编译或 SWD/RTT 结果推断为通过。PR #12 当前 head 已另行完成独立冷上电复测，见上节；本条保留为 PR #4 历史不检项，且不以 Trial 4 的 SWD 重连耗时替代。
+维护者于 2027-01-01 明确不再检查 PH0 物理波形、GPIO 静态电压/上电毛刺、D6 目检、真实断电冷启动计时，以及 VCAP 电容参数/电压/纹波。以上项目未执行或数值未取得，不由本次编译或 SWD/RTT 结果推断为通过。PR #12 实板复验提交 `324e66b` 已另行完成独立冷上电复测，见上节；本条保留为 PR #4 历史不检项，且不以 Trial 4 的 SWD 重连耗时替代。
 
 ## 后续功能阶段
 
