@@ -16,7 +16,7 @@
 
 ## 2027-01-03 RTT 下行缓冲与 Cache 场景验证（`12a4165`）
 
-- 实测问题：旧 `324e66b` 的 `SEGGER_RTT_BUFFER_SIZE_DOWN=16` 且模式为 `NO_BLOCK_SKIP`，一次写入 21 B `route enable usb off\r` 只回显 `route enable us`，命令未执行；8 B `version\r` 正常。详细结果见 `VERIFICATION.md` 与 `build/pr20-verify/down16-*.json`。
+- 实测问题：旧 `324e66b` 的 `SEGGER_RTT_BUFFER_SIZE_DOWN=16` 且模式为 `NO_BLOCK_SKIP`，一次写入 21 B `route enable usb off\r` 只回显 `route enable us`，命令未执行；8 B `version\r` 正常。详细结果见 `VERIFICATION.md` 与 `build/pr20-verify/down16-long01/burst-result.json`、`down16-short05/burst-result.json`。
 - 修复：`firmware/prj.conf` 增加 `CONFIG_SEGGER_RTT_BUFFER_SIZE_DOWN=64`；`firmware/build/primary/zephyr/.config` 中 `SHELL_BYPASS_READ_BUF_SIZE=64`。RTT 布局随之变为 DTCM 4,328 B：下行 64 B @ `0x20000000`、上行 4096 B @ `0x20000040`、控制块 @ `0x20001040`。
 - 默认候选：68,512 B，SHA-256 `4805EB3139DF1F330BC22A74B1C18DBEA5E371D7C8051D492E38F8864201DD7F`；Program & Verify 与 68,512 B 独立回读一致，`FLASH_OPTCR` 前后均为 `0xFFFFAAFD`。运行态 `PC=0x0800B9FE`、`PSP=0x2003BFA0`、`CCR=0x00040210`；默认配置未启用 `CONFIG_CACHE_MANAGEMENT`，DC/IC 仍为 0。3/3 轮 9 命令整行写入回归通过，每轮目标环 3,758 B、`WrOff=RdOff=0xEAE`；8 次 `route stats` 回绕压力通过（`WrOff=RdOff=0x5B`，最后统计块跨环边界完整）。
 - 隔离 Cache 场景：仅在未跟踪临时配置加 `CONFIG_CACHE_MANAGEMENT=y`，得到 68,672 B 镜像，SHA-256 `A8FBC53E7F77937270107D9169D8D003B3567DE5B377515E17FD2D3A11CBB7C0`；烧录回读一致，运行态 `PC=0x0800BA9A`、`PSP=0x2003BFA0`、`CCR=0x00070210`（DC/IC 均置位）。10/10 轮整行写入命令回归与 8 次统计回绕均通过目标环核对。该验证不代表默认产品配置开启 Cache。
