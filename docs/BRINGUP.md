@@ -1,6 +1,6 @@
 # SWD/RTT 上板与台架步骤
 
-状态：**PR #12 生产固件与隔离台架实板复验对象 `324e66b` 已完成构建、工具/QEMU 测试和实板验证**，结果见 [VERIFICATION.md](VERIFICATION.md)：正常启动与 1 Hz、Router/安全 GPIO 故障无 `ready` 且 4 Hz、D6 不可用路径、RTT 回归、`run_led` 实板 Ztest 和独立冷上电均通过。后续评审修正仅更新文档、开发调试配置、`CONFIG_ZTEST` 测试代码和 `tests/run_led` 板级测试配置，未改生产固件二进制；新板测镜像已本地编译核对，未重新烧录实板。真实过流/器件故障仍按维护者放行范围留待后续模块验收。以下旧 head 记录仅作历史依据。
+状态：**PR #20 在合入当前 `main` 后完成 RTT 下行缓冲补强与 Cache 开启场景复验（运行提交 `12a4165`）**，自该提交起的 PR 文档提交（包括已核对的 `cbbe3b9`）均不改变固件二进制，本次不另增实板验收对象。结果见 [VERIFICATION.md](VERIFICATION.md)：`DOWN=64` 修复 21 B 突发命令丢失；默认镜像 3/3 轮、隔离开启 Cache 镜像 10/10 轮完整命令回归通过，两镜像均完成 4 KiB 环回绕压力验证。实板当前保留默认候选镜像；默认配置仍不启用 Cache。以下 2027-01-02 `324e66b` 记录保留为历史依据，真实接口与安全事件等边界不变。
 
 以下步骤保留作为后续新板联调的通用步骤；其中 PR #4 已列明的外部仪表、目检与断电冷启动项目按维护者决定在该 PR 不执行，未记为通过，后续接口功能验收不受影响。
 
@@ -8,11 +8,20 @@
 2. 首次先以较低 SWD 速率连接并读取芯片 ID；保留现有固件、option bytes 和实际 Flash bank 模式记录。不要为当前版本改动 option bytes。
 3. 使用应用自带脚本构建，检查控制台输出的内存报告和构建生成的设备树。加载生成的 `zephyr.hex` 到其声明地址；BIN 的装载地址必须是 `0x08000000`。ELF/HEX/BIN 均为无 MCUboot 的开发镜像；烧录会替换原应用。
 4. 板级 runner 提供 J-Link，设备名 `STM32F765VG`，SWD 1000 kHz。可从 J-Link 工具加载 HEX；其他 SWD 探针使用其对应工具加载同一 HEX，不改变板级引脚和时钟配置。
-5. 在复位前打开 J-Link RTT Viewer，接口选 SWD，设备 STM32F765VG，控制块地址自动搜索，查看通道 0。日志和 Shell 共用原生 RTT Shell 后端。当前配置把 RTT 控制块及环放在非缓存 DTCM：按当前 ELF/map 核对 `_acDownBuffer`、`_acUpBuffer`、`_SEGGER_RTT`（2027-01-02 构建为 `0x20000000`、`0x20000010`、`0x20001010`，重编后以新 ELF 为准）。不要连接 USART1 或 USB 作为控制台。
+5. 在复位前打开 J-Link RTT Viewer，接口选 SWD，设备 STM32F765VG，控制块地址自动搜索，查看通道 0。日志和 Shell 共用原生 RTT Shell 后端。当前配置把 RTT 控制块及环放在非缓存 DTCM：每次重编以当前 ELF/map 为准（2027-01-03 `DOWN=64` 构建为 `_acDownBuffer=0x20000000`、`_acUpBuffer=0x20000040`、`_SEGGER_RTT=0x20001040`；2027-01-02 旧构建为 `0x20001010`）。不要连接 USART1 或 USB 作为控制台。
 6. 正常复位后应看到 `Bianliu 0.1.0: ready`。Router 或安全 GPIO 初始化失败时应看到 `initialization fault` 而不是 `ready`；D6 可用时进入 4 Hz 故障闪烁。执行 `version`、`status`、`route stats`，核对六口 enabled=1、ready=0；`route status` 的实时队列深度 `tx_queue` 与 `route stats` 的累计入队数 `tx_enqueued` 均为零。执行 `kernel thread stacks`，记录 `comm_router` 的未用栈字节数。
 7. 测量 PC7=低、PD8=低，确认 DSP 侧 VBUS 未被本程序开启。正常启动时 PE10/D6 约 1 Hz 闪烁（亮 500 ms、灭 500 ms）；其他模块初始化失败且 D6 可用时预期为 4 Hz（亮 125 ms、灭 125 ms）。D6 初始化或模式设置失败时应看到 `D6 unavailable`，以 RTT 错误日志为准。
-8. 执行 `route enable usb off`、`route status`、`route enable usb on`，确认只改变管理开关，ready 始终为 0；重启后开关恢复启用。
+8. 执行 `route enable usb off`、`route status`、`route enable usb on`，确认只改变管理开关，ready 始终为 0；重启后开关恢复启用。另将一条完整命令一次性写入 RTT 下行通道，确认不再因默认 16 B 环而只收到前半段。
 9. 从上电至本地状态可查是否 ≤3 s：2027-01-02 对 `324e66b` 完成独立冷上电复测。用户人工断电/复电，脚本检测到掉电后记录复电时刻，复电检测时 `halted=False`，未暂停/复位/重启目标；RTT 启动横幅完整出现，`status` 返回 `uptime_ms=180`，检测到复电到状态响应 126.176 ms，`RCC_CSR=0x0E000000`（POR/BOR/PIN），满足 ≤3 s。此前 Trial 4 的 177.665 ms 是 SWD 重连观测，不作为独立冷上电证据。
+
+## 2027-01-03 RTT 下行缓冲与 Cache 场景验证（`12a4165`）
+
+- 实测问题：旧 `324e66b` 的 `SEGGER_RTT_BUFFER_SIZE_DOWN=16` 且模式为 `NO_BLOCK_SKIP`，一次写入 21 B `route enable usb off\r` 只回显 `route enable us`，命令未执行；8 B `version\r` 正常。详细结果见 `VERIFICATION.md` 与 `build/pr20-verify/down16-long01/burst-result.json`、`down16-short05/burst-result.json`。
+- 修复：`firmware/prj.conf` 增加 `CONFIG_SEGGER_RTT_BUFFER_SIZE_DOWN=64`；`firmware/build/primary/zephyr/.config` 中 `SHELL_BYPASS_READ_BUF_SIZE=64`。RTT 布局随之变为 DTCM 4,328 B：下行 64 B @ `0x20000000`、上行 4096 B @ `0x20000040`、控制块 @ `0x20001040`。
+- 默认候选：68,512 B，SHA-256 `4805EB3139DF1F330BC22A74B1C18DBEA5E371D7C8051D492E38F8864201DD7F`；Program & Verify 与 68,512 B 独立回读一致，`FLASH_OPTCR` 前后均为 `0xFFFFAAFD`。运行态 `PC=0x0800B9FE`、`PSP=0x2003BFA0`、`CCR=0x00040210`；默认配置未启用 `CONFIG_CACHE_MANAGEMENT`，DC/IC 仍为 0。3/3 轮 9 命令整行写入回归通过，每轮目标环 3,758 B、`WrOff=RdOff=0xEAE`；8 次 `route stats` 回绕压力通过（`WrOff=RdOff=0x5B`，最后统计块跨环边界完整）。
+- 隔离 Cache 场景：仅在未跟踪临时配置加 `CONFIG_CACHE_MANAGEMENT=y`，得到 68,672 B 镜像，SHA-256 `A8FBC53E7F77937270107D9169D8D003B3567DE5B377515E17FD2D3A11CBB7C0`；烧录回读一致，运行态 `PC=0x0800BA9A`、`PSP=0x2003BFA0`、`CCR=0x00070210`（DC/IC 均置位）。10/10 轮整行写入命令回归与 8 次统计回绕均通过目标环核对。该验证不代表默认产品配置开启 Cache。
+- 证据口径：`build/pr20-verify/cache64-10x/summary.json` 的 `wrap.pass=false` 来自原始 Logger 捕获阈值（6/8），并非目标环损坏；补跑 `cache64-wrap/summary.json` 为 Logger 7/8、`pass=true`，二者目标环均为 4 KiB 全覆盖、4 个完整统计块且末块跨环完整。原始 JSON 保留，7/8 不表述为全量捕获。
+- 采集结论：JLinkRTTLogger V10.12 仍会偶发漏整段命令回显/输出；所有轮次均直接转储并重建目标 `_acUpBuffer`（`build/pr20-verify/*/summary.json` 与每轮 `ring-dump.log`），以目标环作为固件判据。原始证据保留在未跟踪 `build/pr20-verify/`，实板最终运行默认候选镜像。
 
 ## 2027-01-02 生产固件/实板复验提交（`324e66b`）
 

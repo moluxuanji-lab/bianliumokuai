@@ -1,8 +1,20 @@
 # 验证记录
 
-日期：2027-01-02（PR #12 评审修复合并阶段）。版本：0.1.0。Zephyr 4.5.1、SDK 1.0.1、GNU Arm 14.3.0，Windows 原生构建。
+日期：2027-01-03（PR #20 补充验证）。版本：0.1.0。Zephyr 4.5.1、SDK 1.0.1、GNU Arm 14.3.0，Windows 原生构建。
 
-**生产固件与隔离台架实板复验对象：`324e66b81b3651b3a40336ee1d351ac9118e4ec2`。** 后续评审修正仅调整文档、开发调试配置、`CONFIG_ZTEST` 测试代码和 `tests/run_led` 板级测试配置，不改生产固件二进制；新板测镜像已本地编译核对，未重新烧录实板。后文 2027-01-01（`main`）与 2027-01-02 旧 PR #12 head 的实板数据仅作历史依据。
+**实板复验运行提交：`12a4165`（基于 `main` `6c4551f`，冲突解决提交 `9301907`）；自该提交起的 PR 文档提交（包括已核对的 `cbbe3b9`）均不改变固件二进制，本次不另增实板验收对象。** 2027-01-01（`main`）与 2027-01-02 `324e66b` 的实板数据保留为历史依据。
+
+## 2027-01-03 RTT 下行缓冲、Cache 开启场景与环绕压力验证
+
+- 基线核对：PR #20 `81839f2` 的 DTCM 与 4096 B 上行环配置已随 PR #12 合入 `main`。本次解决冲突后，只增加实测必要的 `CONFIG_SEGGER_RTT_BUFFER_SIZE_DOWN=64`；`SHELL_BYPASS_READ_BUF_SIZE` 随之变为 64。
+- 下行突发缺陷：在 `324e66b`（`DOWN=16`、`NO_BLOCK_SKIP`）上一次写入 21 B 的 `route enable usb off\r`，目标仅回显 `route enable us`，命令未执行；8 B 的 `version\r` 正常。证据为 `build/pr20-verify/down16-long01/burst-result.json` 与 `down16-short05/burst-result.json`。扩大下行环后，完整回显、执行与状态切换均恢复。
+- 默认候选构建（`12a4165`，`CONFIG_CACHE_MANAGEMENT` 未设置）：`python -B tools/dev.py firmware` 退出 0、warning 0；BIN 68,512 B，SHA-256 `4805EB3139DF1F330BC22A74B1C18DBEA5E371D7C8051D492E38F8864201DD7F`；HEX SHA-256 `2F3A00E900B8FC0361139A587C6D0DB834694F478430F7C271BA89B5F2A3D87C`。ELF `size`：text 63,736 / data 4,768 / bss 134,474，静态 RAM 139,242 B。`.dtcm_data @ 0x20000000` 共 4,328 B；`_acDownBuffer=0x20000000`（64 B）、`_acUpBuffer=0x20000040`（4096 B）、`_SEGGER_RTT=0x20001040`（168 B）。
+- 默认候选实板：J-Link `loadfile` 的 Program & Verify 通过，独立 `savebin` 回读 68,512 B 的 SHA-256 与构建 BIN 一致；烧录前后 `FLASH_OPTCR=0xFFFFAAFD` 未改。运行态附加读取为 `PC=0x0800B9FE`、`PSP=0x2003BFA0`、`CCR=0x00040210`，其中 DC/IC 均为 0；默认产品配置仍不启用 Cache。连续 3 轮完整套件全部通过，每轮将 9 条命令整行一次写入（含 21 B 的 USB 关闭命令），目标 `_acUpBuffer` 转储均为 3,758 B、`WrOff=RdOff=0xEAE`，命令回显、响应与 18 个提示符完整。
+- Cache 开启隔离场景：只在未跟踪的临时构建配置中追加 `CONFIG_CACHE_MANAGEMENT=y`，不改变产品默认配置。该镜像 BIN 68,672 B，SHA-256 `A8FBC53E7F77937270107D9169D8D003B3567DE5B377515E17FD2D3A11CBB7C0`；HEX SHA-256 `266CF5EE88F06F1E245ED7B5591B642EE7B63E4E839B77CD442F9F4A9FE7520B`；text 63,896 / data 4,768 / bss 134,474。`.config` 含 `CONFIG_CACHE_MANAGEMENT=y`、`CONFIG_CACHE=y`、`CONFIG_DCACHE=y`、`CONFIG_ICACHE=y`，反汇编确认 `soc_early_init_hook()` 调用 `arch_icache_enable()` 与 `arch_dcache_enable()`。烧录回读一致且 option bytes 未改；运行态 `PC=0x0800BA9A`、`PSP=0x2003BFA0`、`CCR=0x00070210`，DC/IC 两位均为 1。连续 10/10 轮完整命令套件通过（目标环与 Logger 的命令/响应均匹配），目标环均为 3,758 B 且内容一致。
+- 环回绕压力：两种镜像均一次写入 8 条 `route stats`。目标 `_acUpBuffer` 4,096 B 全部被覆盖，`WrOff=RdOff=0x5B`；环形还原后含 4 个完整统计块，最后一块从环尾跨到环头并完整结束。Logger 仍出现整块漏捕获：原始 `cache64-10x/summary.json` 记录 Logger 6/8 且 `wrap.pass=false`，这是原始脚本按 Logger 捕获数阈值判定的结果，不代表目标环损坏；同次目标环证据完整。补跑 `cache64-wrap/summary.json` 在 Logger 7/8 时 `wrap.pass=true`，目标环结论一致；默认 `default64-3x/summary.json` 为 Logger 7/8 且 `wrap.pass=true`。原始 JSON 未改写，7/8 不表述为全量捕获；固件判据仍是目标内存，不把工具漏捕获判为固件失败。
+- 软件回归：`python -B tools/dev.py test` 为 109 项、107 通过、2 个 Windows symlink 跳过，退出 0；`python -B tools/dev.py test-firmware` 在 `qemu_x86` 执行 4 套 46/46 用例全部通过、0 告警，耗时 335.48 s。本 PR 不修改桌面端，桌面测试不适用。
+- 证据目录（未跟踪，不提交）：`build/pr20-verify/`；关键文件包括 `preflash-report.md`、`flash-cache64.log`、`flash-default64.log`、`cache64-10x/summary.json`、`cache64-wrap/summary.json`、`default64-3x/summary.json`、`tools-test-final.log`、`test-firmware.log` 及 `artifacts/{default64,cache64}/` 下的 BIN/HEX/ELF/map/.config。实板当前保留默认候选镜像运行。
+- 口径与边界：默认配置仍不启用 Cache，不能写成默认固件已在 D-Cache 开启下运行；本次仅证明隔离 `CONFIG_CACHE_MANAGEMENT=y` 镜像的 RTT 场景。六口真实物理收发、DMA/cache 压力、存储/升级/看门狗与真实安全事件仍未验证，不由本记录外推为通过。
 
 ## 生产固件与实板复验提交（`324e66b`，编译/软件/实板）
 
@@ -52,10 +64,10 @@
 
 ## 可复现验证
 
-- 在仓库根目录执行 `python tools/dev.py firmware`；确认构建告警为 0，并检查 `firmware/build/primary/zephyr/zephyr.map` 与 ELF 符号：`.dtcm_data @ 0x20000000`、`_acDownBuffer=0x20000000`、`_acUpBuffer=0x20000010`、`_SEGGER_RTT=0x20001010`。
+- 在仓库根目录执行 `python tools/dev.py firmware`；确认构建告警为 0，并检查 `firmware/build/primary/zephyr/zephyr.map` 与 ELF 符号。2027-01-03 `DOWN=64` 构建为 `.dtcm_data @ 0x20000000`、`_acDownBuffer=0x20000000`、`_acUpBuffer=0x20000040`、`_SEGGER_RTT=0x20001040`；2027-01-02 `DOWN=16` 历史构建为 `0x20000000`、`0x20000010`、`0x20001010`。重编后以当前 ELF/map 为准。
 - `python tools/dev.py test` 应保持 107 通过、2 个 Windows symlink 跳过（共 109 项）。`python tools/dev.py test-firmware` 应执行四套 46 个用例并全部通过。
 - 烧录当前构建的 `firmware/build/primary/zephyr/zephyr.hex` 并独立回读；当前构建的 BIN/HEX 哈希见上。实板记录必须注明当前提交和镜像哈希。
-- RTT 验收脚本在每轮复位后先记录新启动日志基线，执行全部 9 条命令并保存原始输出；若 JLinkRTTLogger 文件缺字或尾部异常，使用 J-Link `savebin` 转储 `_acUpBuffer`（4096 B @ `0x20000010`），按控制块 WrOff/RdOff 环形还原并核对。证据归入被忽略的 `build/`，不提交进分支。
+- RTT 验收脚本在每轮复位后先记录新启动日志基线，执行全部 9 条命令并保存原始输出；若 JLinkRTTLogger 文件缺字或尾部异常，按当前 map 转储 `_acUpBuffer`（2027-01-03 构建为 4096 B @ `0x20000040`），按控制块 WrOff/RdOff 环形还原并核对。证据归入被忽略的 `build/`，不提交进分支。
 - `run_led` 实板 Ztest 构建前核对 `.config` 无 `CONFIG_LED_GPIO=y`，设备树中 `status_led` 为 disabled，确认测试启动不配置 PE10；同时核对 `CONFIG_GPIO=y`/`CONFIG_GPIO_HOGS=y` 使板级 PC7/PD8 gpio-hogs 在测试期间生效。使用 `led_fake` 验证调度，PE10 电气行为另行采样。
 
 ## 维护者明确不检项（未验证，不阻塞 PR #4）
