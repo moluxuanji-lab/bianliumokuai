@@ -3,6 +3,9 @@
 #include <router.h>
 #include <run_led.h>
 #include <startup.h>
+#if defined(CONFIG_COMM_ETH_CAN3)
+#include <links.h>
+#endif
 
 static const struct gpio_dt_spec board_pins[COMM_STARTUP_PIN_COUNT] = {
 	[COMM_STARTUP_PIN_USB_POWER] =
@@ -50,12 +53,30 @@ static int board_led_set_mode(void *ctx, enum comm_startup_led_mode mode)
 					: RUN_LED_RUNNING);
 }
 
+#if defined(CONFIG_COMM_ETH_CAN3)
+static int board_udp_start(void *ctx)
+{
+	ARG_UNUSED(ctx);
+	return comm_udp_link_start();
+}
+
+static int board_can3_start(void *ctx)
+{
+	ARG_UNUSED(ctx);
+	return comm_can_link_start();
+}
+#endif
+
 static const struct comm_startup_io board_io = {
 	.is_ready = board_gpio_is_ready,
 	.configure = board_gpio_configure,
 	.init_router = board_router_init,
 	.led_init = board_led_init,
 	.led_set_mode = board_led_set_mode,
+#if defined(CONFIG_COMM_ETH_CAN3)
+	.start_udp = board_udp_start,
+	.start_can3 = board_can3_start,
+#endif
 };
 
 int main(void)

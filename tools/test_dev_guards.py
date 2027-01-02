@@ -471,7 +471,7 @@ class LocalToolsAndEntryPoints(unittest.TestCase):
                  "zephyrVersion": dev.EXPECTED_ZEPHYR}
         arguments = [
             "twister", "-T", "tests/message", "-T", "tests/router", "-T", "tests/startup",
-            "-T", "tests/run_led",
+            "-T", "tests/run_led", "-T", "tests/can_transport", "-T", "tests/links",
             "-p", "qemu_x86", "--outdir", "build/twister-out", "--short-build-path",
             "-x", f"USER_CACHE_DIR:PATH={dev.ROOT.as_posix()}/build/test-cache",
         ]
@@ -610,7 +610,8 @@ class LocalToolsAndEntryPoints(unittest.TestCase):
             with self.assertRaises(SystemExit) as stop:
                 dev.verify_twister_report(report)
             self.assertIn(
-                "expected suites ['bianliu_comm.message', 'bianliu_comm.router', "
+                "expected suites ['bianliu_comm.can_transport', 'bianliu_comm.links', "
+                "'bianliu_comm.message', 'bianliu_comm.router', "
                 "'bianliu_comm.run_led', 'bianliu_comm.startup']",
                 stop.exception.code,
             )
@@ -620,6 +621,8 @@ class LocalToolsAndEntryPoints(unittest.TestCase):
                 "bianliu_comm.router": ("failed", passed + [("bad_case", "failed", "assertion")]),
                 "bianliu_comm.startup": ("passed", passed),
                 "bianliu_comm.run_led": ("passed", passed),
+                "bianliu_comm.can_transport": ("passed", passed),
+                "bianliu_comm.links": ("passed", passed),
             })
             with self.assertRaises(SystemExit) as stop:
                 dev.verify_twister_report(report)

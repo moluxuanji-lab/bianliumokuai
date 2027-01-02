@@ -29,12 +29,16 @@ struct comm_startup_io {
 	int (*init_router)(void *ctx);
 	int (*led_init)(void *ctx);
 	int (*led_set_mode)(void *ctx, enum comm_startup_led_mode mode);
+	int (*start_udp)(void *ctx);
+	int (*start_can3)(void *ctx);
 };
 
 struct comm_startup_state {
 	bool fault;
 	bool led_ready;
 	bool router_ready;
+	bool udp_started;
+	bool can3_started;
 };
 
 void comm_startup_init(const struct comm_startup_io *io, void *ctx,

@@ -42,11 +42,19 @@ static void *router_setup(void)
 	/* Parameter errors take precedence over initialization state. */
 	zassert_equal(comm_router_submit(COMM_PORT_COUNT, &valid), -EINVAL);
 	zassert_equal(comm_router_submit(COMM_PORT_ETH, NULL), -EINVAL);
+	zassert_equal(comm_router_submit_at_generation(COMM_PORT_COUNT, &valid, 0U), -EINVAL);
+	zassert_equal(comm_router_submit_at_generation(COMM_PORT_ETH, NULL, 0U), -EINVAL);
 	zassert_equal(comm_router_submit_wire(COMM_PORT_COUNT, golden, sizeof(golden)),
 		      -EINVAL);
 	zassert_equal(comm_router_submit_wire(COMM_PORT_ETH, NULL, sizeof(golden)), -EINVAL);
+	zassert_equal(comm_router_submit_wire_at_generation(COMM_PORT_COUNT, golden,
+							    sizeof(golden), 0U), -EINVAL);
+	zassert_equal(comm_router_submit_wire_at_generation(COMM_PORT_ETH, NULL,
+							    sizeof(golden), 0U), -EINVAL);
 	zassert_equal(comm_router_take_tx(COMM_PORT_COUNT, &message), -EINVAL);
 	zassert_equal(comm_router_take_tx(COMM_PORT_ETH, NULL), -EINVAL);
+	zassert_equal(comm_router_take_tx_tagged(COMM_PORT_COUNT, &message, NULL), -EINVAL);
+	zassert_equal(comm_router_take_tx_tagged(COMM_PORT_ETH, NULL, NULL), -EINVAL);
 	zassert_equal(comm_router_report_tx(COMM_PORT_COUNT, 0U, 0), -EINVAL);
 	zassert_equal(comm_router_report_tx(COMM_PORT_ETH, COMM_MAX_PAYLOAD + 1U, 0),
 		      -EINVAL);
@@ -57,8 +65,12 @@ static void *router_setup(void)
 
 	/* Valid arguments still report the missing initialization. */
 	zassert_equal(comm_router_submit(COMM_PORT_ETH, &valid), -EACCES);
+	zassert_equal(comm_router_submit_at_generation(COMM_PORT_ETH, &valid, 0U), -EACCES);
 	zassert_equal(comm_router_submit_wire(COMM_PORT_ETH, golden, sizeof(golden)), -EACCES);
+	zassert_equal(comm_router_submit_wire_at_generation(COMM_PORT_ETH, golden,
+							    sizeof(golden), 0U), -EACCES);
 	zassert_equal(comm_router_take_tx(COMM_PORT_ETH, &message), -EACCES);
+	zassert_equal(comm_router_take_tx_tagged(COMM_PORT_ETH, &message, NULL), -EACCES);
 	zassert_equal(comm_router_report_tx(COMM_PORT_ETH, 0U, 0), -EACCES);
 	zassert_equal(comm_router_set_enabled(COMM_PORT_ETH, true), -EACCES);
 	zassert_equal(comm_router_set_ready(COMM_PORT_ETH, true), -EACCES);
@@ -851,6 +863,47 @@ ZTEST(router, test_interleaved_failure_reclaims_workers)
 	/* Reusing the same static workers proves the failed run left none behind. */
 	run_interleaved(false);
 	assert_interleaved_success();
+}
+
+ZTEST(router, test_generation_tagged_submit_and_take)
+{
+	struct comm_message message = make_message(0x1234U, 4U);
+	struct comm_message received;
+	struct comm_router_snapshot snapshot = snapshot_now();
+	uint32_t eth_gen = snapshot.ports[COMM_PORT_ETH].generation;
+	uint32_t can3_gen = snapshot.ports[COMM_PORT_CAN3].generation;
+	uint32_t tagged_gen = 0U;
+
+	/* Disable and re-enable advances generation; old generation cannot submit or count errors. */
+	zassert_ok(comm_router_set_enabled(COMM_PORT_ETH, false));
+	zassert_ok(comm_router_set_enabled(COMM_PORT_ETH, true));
+	snapshot = snapshot_now();
+	zassert_true(snapshot.ports[COMM_PORT_ETH].generation > eth_gen);
+	zassert_equal(comm_router_submit_at_generation(COMM_PORT_ETH, &message, eth_gen),
+		      -ENETDOWN);
+	zassert_equal(comm_router_submit_wire_at_generation(COMM_PORT_ETH, golden, 1U, eth_gen),
+		      -ENETDOWN);
+	snapshot = snapshot_now();
+	zassert_equal(snapshot.ports[COMM_PORT_ETH].stats.rx_messages, 0U);
+	zassert_equal(snapshot.ports[COMM_PORT_ETH].stats.rx_dropped, 0U);
+	zassert_equal(snapshot.ports[COMM_PORT_ETH].stats.validation_errors, 0U);
+
+	/* Ready loss also advances generation. */
+	eth_gen = snapshot.ports[COMM_PORT_ETH].generation;
+	zassert_ok(comm_router_set_ready(COMM_PORT_ETH, false));
+	zassert_ok(comm_router_set_ready(COMM_PORT_ETH, true));
+	snapshot = snapshot_now();
+	zassert_true(snapshot.ports[COMM_PORT_ETH].generation > eth_gen);
+	zassert_equal(comm_router_submit_at_generation(COMM_PORT_ETH, &message, eth_gen),
+		      -ENETDOWN);
+
+	/* Current generation succeeds and take_tx_tagged reports destination generation. */
+	eth_gen = snapshot.ports[COMM_PORT_ETH].generation;
+	zassert_ok(comm_router_submit_at_generation(COMM_PORT_ETH, &message, eth_gen));
+	wait_processed(COMM_PORT_ETH, 1U);
+	zassert_ok(comm_router_take_tx_tagged(COMM_PORT_CAN3, &received, &tagged_gen));
+	assert_message(&received, &message);
+	zassert_equal(tagged_gen, can3_gen);
 }
 
 ZTEST_SUITE(router, NULL, router_setup, router_before, NULL, NULL);

@@ -21,3 +21,9 @@ target_sources(app PRIVATE
   src/run_led.c
   src/startup.c
 )
+target_sources_ifdef(CONFIG_COMM_ETH_CAN3 app PRIVATE
+  src/can_transport.c
+  src/can_link.c
+  src/udp_link.c
+  src/link_stats.c
+)
