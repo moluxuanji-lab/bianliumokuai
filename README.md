@@ -77,7 +77,7 @@ python tools/dev.py desktop-clean --profile Debug
 
 ## 板级状态
 
-8 MHz HSE bypass，经 PLL M=4/N=216/P=2/Q=9 得到 216 MHz 主时钟；APB1=54 MHz，APB2=108 MHz，PLL Q=48 MHz。主 RAM 使用 384 KiB SRAM；128 KiB DTCM 保留为独立内存区域，当前版本未主动分配数据到 DTCM。
+8 MHz HSE bypass，经 PLL M=4/N=216/P=2/Q=9 得到 216 MHz 主时钟；APB1=54 MHz，APB2=108 MHz，PLL Q=48 MHz。主 RAM 使用 384 KiB SRAM；128 KiB DTCM 为独立内存区域，当前 RTT 控制块与缓冲占用其中 4,328 B。
 
 PE10/D6 高有效。PC7 为低电平关闭 VBUS；PD8 为低电平接收；两脚使用 GPIO hog，在 GPIO 驱动初始化时设为低电平，应用再次确认配置。PC6 配置为低有效过流输入。USB 电源保持关闭，因此当前版本尚未实现运行期过流中断和锁定恢复。
 
