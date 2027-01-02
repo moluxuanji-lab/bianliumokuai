@@ -1,10 +1,21 @@
 # 验证记录
 
-日期：2027-01-01。版本：0.1.0。Zephyr 4.5.1、SDK 1.0.1、GNU Arm 14.3.0，Windows 原生构建。
+日期：2027-01-02。版本：0.1.0。Zephyr 4.5.1、SDK 1.0.1、GNU Arm 14.3.0，Windows 原生构建。
 
-运行代码验证提交：`2663ce515bb43bd1a3ce805c1448273a588390e7`。其后的纯文档提交不改变固件二进制；合并前仍按贡献指南复验最终提交。
+本次 RTT 修复基于最新 `main` `2242f417accbe754d0c56ddea374feabeac1f701`，仅增加 RTT 配置并更新验收文档；当前 PR 提交的构建与实板证据见下节。其后的 `2027-01-01 基线记录` 保留为 board/BSP 与既有接口的历史证据。
 
-## 已执行
+## 2027-01-02 RTT DTCM 修复验证
+
+- 根因：旧配置 `CONFIG_SEGGER_RTT_SECTION_CUSTOM=y` 把 RTT 控制块与上下行环放在可缓存写回 SRAM0，D-Cache 开启且无 cache 维护，主机与 CPU 共享 cache line；同时 1024 B 上行环在 Shell 突发输出下会丢写入。调查对照记录保存在本地未跟踪目录 `build/rtt-investigation/`，不提交进分支。
+- 修复：`firmware/prj.conf` 增加 `CONFIG_SEGGER_RTT_SECTION_DTCM=y`、`CONFIG_SEGGER_RTT_BUFFER_SIZE_UP=4096`；下行环保持 16 B。构建成功且实际检查 warning 0 行；`.config` 同时确认 `CONFIG_DCACHE=y`、DTCM 分段和上行 4096 B。
+- 当前基于 `main` `2242f417...` 的产物：BIN 64,872 B，SHA-256 `01DF34DC5878A9A7BFD75E876109BACF00BF0CC77C660ED746EC9B0619AC11E6`；HEX SHA-256 `8C35FCB2C4E6BAC8CC2D1561944088554BF933AE04898DE917D5C8530026B0D8`。ELF `size`：text 60,220 / data 4,644 / bss 133,143，静态 RAM 137,787 B；FLASH/RAM 仍在 384/256 KiB 预算内。相对 main 既有 60,600 B/134,723 B 基线，BIN 增加 4,272 B、静态 RAM 增加 3,064 B。
+- map/ELF：`.dtcm_data @ 0x20000000` 共 4,280 B；`_acDownBuffer=0x20000000`（16 B）、`_acUpBuffer=0x20000010`（4096 B）、`_SEGGER_RTT=0x20001010`（168 B）。D-Cache/I-Cache 保持开启，RTT 全部位于非缓存 DTCM。
+- J-Link Commander V10.12/SWD 1000 kHz 在 STM32F765VG 上执行 `loadfile`，Program & Verify 通过；独立 `savebin` 回读 64,872 B，SHA-256 与 BIN 一致。未写 option bytes。
+- 实板 RTT 回归：完整执行 4 轮 `version`、`status`、`route status`、`route stats`、`kernel thread stacks`、`route enable usb off`、`route status`、`route enable usb on`、`route status`。目标侧四轮均完整：`status` 六口 `enabled=1 ready=0 tx_queue=0/16`；`route stats` 完整 989 字符且 `tx_enqueued=0` 等计数为零；`kernel thread stacks` 含 `comm_router`；off 后仅 USB `enabled=0 ready=0`，on 后恢复 `enabled=1 ready=0`。
+- 采集交叉核对：上述轮次中 3 轮 JLinkRTTLogger 文件完整匹配全部 9 条响应；1 轮 Logger 文件漏掉 `status`、`route stats`、`kernel thread stacks` 的部分内容，但同轮 `savebin` 转储目标 `_acUpBuffer` 含全部响应、提示符与正确回显，后续 off/on 也执行成功。另一次首次探测同样出现 Logger 漏 `status`，目标 RAM 中存在完整六口状态。结论为固件侧缓存一致性/缓冲丢失已修复；JLinkRTTLogger V10.12 的缓冲、强制结束和捕获误差仍须用目标 RAM 交叉核对，不能单独据此判固件失败。
+- USB 关闭后复位再查询：`status` 恢复 `usb enabled=1 ready=0`，其余五口 enabled=1；复位后的完整 9 条回归也通过。
+- `python tools/dev.py test`：当前 main 基线 109 项通过、2 项 Windows symlink 限制跳过，退出 0。本 PR 不修改桌面端，桌面测试不适用。
+## 2027-01-01 基线执行记录
 
 - STM32F765VG 目标镜像构建成功，设备树/Kconfig 无错误或配置警告。目标启用 MPU 硬件栈保护。
 - 开发 BIN 60,600 B；静态 RAM 134,723 B（text 60,220 / data 364 / bss 134,359），均小于 384/256 KiB 预算。CI `zephyr.bin` SHA-256 为 `597226A996230E904F1526B37E9C074F36649C71E2A8B2A57BB8B817D0F3DA38`，`zephyr.hex` SHA-256 为 `B2A803BE34C3536C57DE9BC2A6333E6CE45587FC6348CB99DF65A592096C2BF8`。

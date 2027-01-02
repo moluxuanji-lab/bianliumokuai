@@ -1,6 +1,6 @@
 # SWD/RTT 上板与台架步骤
 
-状态：**当前 60,600 B 开发镜像已完成实板 SWD 烧录、独立只读回读、RTT 正常路径与 GPIO 寄存器核对；PR #4 已列出的外部仪表、目检与断电计时项目由维护者明确决定本轮不检，保持未验证且不阻塞；后续接口功能验收不受此决定影响。**
+状态：**2027-01-02 RTT DTCM + 4 KiB 上行缓冲修复已在当前 `main` 基线上构建、烧录回读并通过实板回归；固件侧旧字节回显与 1 KiB 突发丢失已关闭。以下 2027-01-01 台架记录保留为 board/BSP 与既有接口基线，本次修复未重新测量并更改其未检/不检项结论。**
 
 以下步骤保留作为后续新板联调的通用步骤；其中 PR #4 已列明的外部仪表、目检与断电冷启动项目按维护者决定在该 PR 不执行，未记为通过，后续接口功能验收不受影响。
 
@@ -8,13 +8,21 @@
 2. 首次先以较低 SWD 速率连接并读取芯片 ID；保留现有固件、option bytes 和实际 Flash bank 模式记录。不要为当前版本改动 option bytes。
 3. 使用应用自带脚本构建，检查控制台输出的内存报告和构建生成的设备树。加载生成的 `zephyr.hex` 到其声明地址；BIN 的装载地址必须是 `0x08000000`。ELF/HEX/BIN 均为无 MCUboot 的开发镜像；烧录会替换原应用。
 4. 板级 runner 提供 J-Link，设备名 `STM32F765VG`，SWD 1000 kHz。可从 J-Link 工具加载 HEX；其他 SWD 探针使用其对应工具加载同一 HEX，不改变板级引脚和时钟配置。
-5. 在复位前打开 J-Link RTT Viewer，接口选 SWD，设备 STM32F765VG，控制块地址自动搜索，查看通道 0。日志和 Shell 共用原生 RTT Shell 后端。不要连接 USART1 或 USB 作为控制台。
+5. 在复位前打开 J-Link RTT Viewer，接口选 SWD，设备 STM32F765VG，控制块地址自动搜索，查看通道 0。日志和 Shell 共用原生 RTT Shell 后端。当前配置把 RTT 控制块与环放入非缓存 DTCM：`_acDownBuffer=0x20000000`、`_acUpBuffer=0x20000010`、`_SEGGER_RTT=0x20001010`；每次重编以 ELF/map 为准。不要连接 USART1 或 USB 作为控制台。
 6. 正常复位后应看到 `Bianliu 0.1.0: ready`。执行 `version`、`status`、`route stats`，核对六口 enabled=1、ready=0；`route status` 的实时队列深度 `tx_queue` 与 `route stats` 的累计入队数 `tx_enqueued` 均为零。执行 `kernel thread stacks`，记录 `comm_router` 的未用栈字节数。
 7. 测量 PC7=低、PD8=低，确认 DSP 侧 VBUS 未被本程序开启。正常启动时 PE10/D6 约 1 Hz 闪烁。其他模块初始化失败且 D6 可用时预期为 4 Hz。D6 初始化失败时应看到 `D6 unavailable`，以 RTT 错误日志为准。
-8. 执行 `route enable usb off`、`route status`、`route enable usb on`，确认只改变管理开关，ready 始终为 0；重启后开关恢复启用。
+8. 执行 `route enable usb off`、`route status`、`route enable usb on`，确认只改变管理开关，ready 始终为 0；重启后开关恢复启用。2027-01-02 的 RTT 修复构建已完成 off/on/status 与关闭后复位恢复验证。
 9. 从上电至本地状态可查是否 ≤3 s，需要用实板计时；本轮编译不能证明该指标。
 
-## 2027-01-01 实板记录
+## 2027-01-02 RTT DTCM 修复复验
+
+- 问题与根因：旧 `CONFIG_SEGGER_RTT_SECTION_CUSTOM=y` 将 RTT 控制块和上下行环置于可缓存 SRAM0，与 D-Cache 无一致性维护且共享 cache line；1024 B 上行环在 Shell 突发输出下还会实际丢写入。对照证据保存在本地未跟踪 `build/rtt-investigation/`。
+- 配置：`firmware/prj.conf` 增加 `CONFIG_SEGGER_RTT_SECTION_DTCM=y`、`CONFIG_SEGGER_RTT_BUFFER_SIZE_UP=4096`，下行缓冲仍为 16 B；D-Cache/I-Cache 保持开启。map：`.dtcm_data @ 0x20000000`，`_acDownBuffer=0x20000000`、`_acUpBuffer=0x20000010`、`_SEGGER_RTT=0x20001010`，DTCM 总计 4,280 B。
+- 当前 `main` `2242f417...` + RTT 配置构建：BIN 64,872 B、SHA-256 `01DF34DC5878A9A7BFD75E876109BACF00BF0CC77C660ED746EC9B0619AC11E6`；HEX SHA-256 `8C35FCB2C4E6BAC8CC2D1561944088554BF933AE04898DE917D5C8530026B0D8`。构建 warning 0；J-Link Program & Verify 与独立回读一致（原始证据在未跟踪 `build/rtt-dtcm-pr-main/`）。
+- RTT 回归：4 轮完整 9 条命令（`version`、`status`、`route status`、`route stats`、`kernel thread stacks`、USB off/status/on/status）。目标侧四轮均完整；3 轮 Logger 文件完整，另1轮 Logger 少捕获 `status`、`route stats`、`kernel thread stacks` 部分内容，但目标 `_acUpBuffer` 转储包含全部完整响应、提示符与回显，并继续正确执行 off/on。`route stats` 989 字符、六口计数零；`route status` 队列零。Trial4 RAM 转储 13/13 关键模式匹配，WrOff=RdOff=0xEBC。
+- 开关与复位：off 后仅 USB `enabled=0 ready=0`，其余五口 enabled=1；on 后恢复 enabled=1。关闭后 SWD 复位，随后完整回归首条 route status 已显示 usb enabled=1 ready=0。
+- 验收判读：固件侧 RTT 缓存一致性与缓冲压力问题已修复。JLinkRTTLogger V10.12 自身仍可能缓冲、强制结束丢尾部或捕获漏字符；出现异常应转储目标 `_acUpBuffer`（4096 B @ `0x20000010`）并按 WrOff/RdOff 核对，不得只凭 Logger 文件判固件失败。StrongCheck 热复位保留旧 ring，脚本从新启动日志基线统计。
+## 2027-01-01 基线实板记录
 
 - 台架：J-Link V9 S/N `150711394`，SWD 1000 kHz，VTref 3.29–3.31 V；CPUID `0x411FC270`，DBGMCU IDCODE `0x10016451`（DEV_ID `0x451`），Flash 1 MiB。`FLASH_OPTCR=0xFFFFAAFD` 未修改，`nDBANK=1` 为 single-bank。
 - 当前 60,600 B 镜像烧录：`loadfile` 执行擦除、编程和 `Program & Verify`，影响一个 64 KiB 范围（`build/hw-flash-2663ce5.log`）；烧录前后 `FLASH_OPTCR` 均为 `0xFFFFAAFD`。
