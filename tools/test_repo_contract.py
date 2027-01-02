@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -47,6 +48,94 @@ SLASH_COMMENT_SUFFIXES = {
 MARKUP_COMMENT_SUFFIXES = {".html", ".htm", ".xml", ".svg", ".qrc", ".ui", ".xaml"}
 ASSEMBLY_COMMENT_MARKERS = ("/*", "//", "@", ";")
 GIT_TIMEOUT_SECONDS = 30
+
+
+def _find_bash():
+    found = shutil.which("bash")
+    if found and (os.name != "nt" or Path(found).parent.name.lower() != "system32"):
+        return found
+    if os.name == "nt":
+        roots = (
+            os.environ.get("ProgramFiles"),
+            os.environ.get("ProgramFiles(x86)"),
+            os.environ.get("LOCALAPPDATA"),
+        )
+        for root in filter(None, roots):
+            for relative in ("Git/bin/bash.exe", "Programs/Git/bin/bash.exe"):
+                candidate = Path(root) / relative
+                if candidate.is_file():
+                    return str(candidate)
+    return ""
+
+
+BASH = _find_bash()
+
+
+def workflow_run_scripts(workflow):
+    lines = workflow.splitlines()
+    scripts = []
+    index = 0
+    while index < len(lines):
+        match = re.match(r"^([ ]*)run:\s*\|\s*$", lines[index])
+        if not match:
+            index += 1
+            continue
+        run_indent = len(match.group(1))
+        end = index + 1
+        while end < len(lines):
+            line = lines[end]
+            if line.strip() and len(line) - len(line.lstrip(" ")) <= run_indent:
+                break
+            end += 1
+        body = lines[index + 1:end]
+        content_indent = min(
+            len(line) - len(line.lstrip(" ")) for line in body if line.strip()
+        )
+        scripts.append(
+            "\n".join(line[content_indent:] if line.strip() else "" for line in body).rstrip()
+            + "\n"
+        )
+        index = end
+    return scripts
+
+
+def workflow_step_script(workflow, step_name):
+    lines = workflow.splitlines()
+    start = next(
+        index for index, line in enumerate(lines)
+        if line.strip() == f"- name: {step_name}"
+    )
+    step_indent = len(lines[start]) - len(lines[start].lstrip(" "))
+    end = next(
+        (
+            index for index in range(start + 1, len(lines))
+            if lines[index].strip().startswith("- ")
+            and len(lines[index]) - len(lines[index].lstrip(" ")) == step_indent
+        ),
+        len(lines),
+    )
+    scripts = workflow_run_scripts("\n".join(lines[start:end]))
+    if len(scripts) != 1:
+        raise AssertionError(f"expected one run block in step {step_name!r}, found {len(scripts)}")
+    return scripts[0]
+
+
+def run_bash(script, environment=None, cwd=ROOT, timeout=15):
+    env = os.environ.copy()
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    if environment:
+        env.update(environment)
+    return subprocess.run(
+        [BASH, "--noprofile", "--norc", "-s"],
+        input=script,
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        cwd=cwd,
+        env=env,
+        timeout=timeout,
+        check=False,
+    )
 
 
 def is_own_source(relative):
@@ -284,6 +373,12 @@ class RepositoryContract(unittest.TestCase):
         self.assertIn("SHA256SUMS.txt", workflow)
         self.assertIn("ctest", workflow)
 
+    def test_required_checks_are_not_filtered_by_path(self):
+        workflow = self.read(".github/workflows/build-release.yml")
+        self.assertNotRegex(workflow, r"(?m)^\s+paths(?:-ignore)?:")
+        pull_request = workflow.split("\n  pull_request:\n", 1)[1]
+        self.assertTrue(pull_request.startswith("  workflow_dispatch:\n"))
+
     def test_firmware_check_runs_all_module_suites(self):
         workflow = self.read(".github/workflows/build-release.yml")
         firmware = workflow.split("\n  firmware:\n", 1)[1].split("\n  desktop:\n", 1)[0]
@@ -306,11 +401,34 @@ class RepositoryContract(unittest.TestCase):
 
     def test_zephyr_dependencies_installed_before_export(self):
         workflow = self.read(".github/workflows/build-release.yml")
-        commands = [line.strip() for line in workflow.splitlines()]
-        install = commands.index(
-            'python -m pip install -r "$(west config manifest.path)/scripts/requirements.txt"'
-        )
-        self.assertLess(install, commands.index("west zephyr-export"))
+        self.assertIn("tools/ci-constraints.txt", workflow)
+        self.assertIn('grep -hv \'^reuse\'', workflow)
+        self.assertLess(workflow.index('python -m pip install -r "$reqs"'),
+                        workflow.index("west update --narrow"))
+        self.assertLess(workflow.index("west update --narrow"),
+                        workflow.index("west zephyr-export"))
+
+        pins = self.read("tools/ci-constraints.txt")
+        self.assertRegex(pins, r"(?m)^west==[0-9.]+$")
+        self.assertIn('pip install west -c "$GITHUB_WORKSPACE/tools/ci-constraints.txt"', workflow)
+        self.assertIn('pip install -r "$reqs" -c "$GITHUB_WORKSPACE/tools/ci-constraints.txt"', workflow)
+
+    def test_sdk_archives_are_verified_before_extraction(self):
+        workflow = self.read(".github/workflows/build-release.yml")
+        sdk = workflow_step_script(workflow, "Install Zephyr SDK 1.0.1 with verified checksums")
+        self.assertEqual(len(re.findall(r"(?m)^[a-f0-9]{64}  .+\.tar\.xz$", sdk)), 3)
+        self.assertLess(sdk.index("sha256sum -c sdk.sha256"), sdk.index("tar -xf"))
+        self.assertIn('echo "$qemu_bin" >> "$GITHUB_PATH"', sdk)
+
+    def test_release_is_a_gated_draft(self):
+        workflow = self.read(".github/workflows/build-release.yml")
+        self.assertIn("needs: [firmware, desktop]", workflow)
+        self.assertIn("--draft", workflow)
+        self.assertIn("merge-base --is-ancestor", workflow)
+        self.assertNotIn("--clobber", workflow)
+        self.assertIn("实板验收", workflow)
+        self.assertIn("gh api --paginate --slurp", workflow)
+        self.assertNotIn("gh release view", workflow)
 
     def test_gitee_mirror_workflow(self):
         mirror = self.read(".github/workflows/mirror-gitee.yml")
@@ -650,6 +768,161 @@ class LicenseContractFixtures(unittest.TestCase):
             message = str(caught.exception).lower()
             self.assertIn("git ls-files failed", message)
             self.assertTrue("fatal" in message or "not a git repository" in message)
+
+
+@unittest.skipUnless(BASH, "Git Bash is required for workflow shell regression tests")
+class WorkflowShellRegression(unittest.TestCase):
+    RELEASE_COMMANDS = r"""
+gh() {
+  printf '%s\n' "$*" >> "$FAKE_GH_LOG"
+  if [[ "${1:-}" == "api" ]]; then
+    printf '%s' "${FAKE_GH_STDOUT:-}"
+    if [[ -n "${FAKE_GH_STDERR:-}" ]]; then
+      printf '%s\n' "$FAKE_GH_STDERR" >&2
+    fi
+    return "${FAKE_GH_STATUS:-0}"
+  fi
+  if [[ "${1:-}" == "release" && "${2:-}" == "create" ]]; then
+    if [[ -n "${FAKE_CREATE_STDERR:-}" ]]; then
+      printf '%s\n' "$FAKE_CREATE_STDERR" >&2
+    fi
+    return "${FAKE_CREATE_STATUS:-0}"
+  fi
+  return 96
+}
+"""
+
+    @classmethod
+    def setUpClass(cls):
+        root = ROOT
+        cls.build_workflow = (root / ".github/workflows/build-release.yml").read_text(encoding="utf-8")
+        cls.mirror_workflow = (root / ".github/workflows/mirror-gitee.yml").read_text(encoding="utf-8")
+
+    def test_release_requires_a_commit_on_main(self):
+        script = workflow_step_script(self.build_workflow, "Verify the tagged commit is on main")
+        fake_git = r"""
+set -e
+git() {
+  case "$*" in
+    "fetch origin main") return 0 ;;
+    "rev-parse HEAD^{commit}") echo abc123 ;;
+    "merge-base --is-ancestor abc123 origin/main") return "$ANCESTOR_STATUS" ;;
+    *) return 97 ;;
+  esac
+}
+"""
+        for status in (0, 1, 128):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as tmp:
+                env_file = Path(tmp) / "github.env"
+                env_file.touch()
+                result = run_bash(fake_git + script, {
+                    "ANCESTOR_STATUS": str(status),
+                    "GITHUB_ENV": env_file.as_posix(),
+                })
+                self.assertEqual(result.returncode == 0, status == 0, result.stderr)
+                self.assertEqual(env_file.read_text().strip(), "tagged_commit=abc123" if status == 0 else "")
+
+    def release_check(self, stdout="[[]]", status=0, stderr="", create_status=0):
+        script = workflow_step_script(self.build_workflow, "Create the draft release")
+        with tempfile.TemporaryDirectory() as tmp:
+            temporary = Path(tmp)
+            log = temporary / "gh.log"
+            environment = {
+                "GITHUB_REPOSITORY": "example/project",
+                "GITHUB_REF_NAME": "v1.2.3",
+                "RUNNER_TEMP": temporary.as_posix(),
+                "FAKE_GH_LOG": log.as_posix(),
+                "FAKE_GH_STDOUT": stdout,
+                "FAKE_GH_STATUS": str(status),
+                "FAKE_GH_STDERR": stderr,
+                "FAKE_CREATE_STATUS": str(create_status),
+            }
+            result = run_bash(self.RELEASE_COMMANDS + script, environment)
+            calls = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+        return result, calls
+
+    def test_release_queries_all_pages_and_creates_only_for_absent_tag(self):
+        for stdout in (
+            "[[]]",
+            '[[{"tag_name":"v1.2.3-rc1"},{"tag_name":"v1x2x3"}],[{"tag_name":"v2.0.0"}]]',
+        ):
+            with self.subTest(stdout=stdout):
+                result, calls = self.release_check(stdout)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(
+                    calls[0],
+                    "api --paginate --slurp repos/example/project/releases?per_page=100",
+                )
+                self.assertEqual(len(calls), 2)
+                self.assertEqual(
+                    calls[1],
+                    "release create v1.2.3 firmware.elf firmware.hex firmware.bin SHA256SUMS.txt "
+                    "--repo example/project --verify-tag --draft --title v1.2.3 "
+                    "--notes-file ../release-notes.md",
+                )
+
+    def test_release_refuses_existing_published_or_draft_release(self):
+        for draft in (False, True):
+            stdout = json.dumps([[{"tag_name": "v2.0.0"}], [{"tag_name": "v1.2.3", "draft": draft}]])
+            with self.subTest(draft=draft):
+                result, calls = self.release_check(stdout)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("release v1.2.3 already exists", result.stdout + result.stderr)
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(
+                    calls[0],
+                    "api --paginate --slurp repos/example/project/releases?per_page=100",
+                )
+
+    def test_release_query_errors_are_not_treated_as_absent(self):
+        result, calls = self.release_check(
+            stdout="[[]]", status=17, stderr="gh: HTTP 503: Service Unavailable"
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("HTTP 503", result.stderr)
+        self.assertIn("could not query existing releases", result.stderr)
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(calls[0].startswith("api "))
+
+    def test_release_lookup_rejects_malformed_or_unexpected_responses(self):
+        for stdout in (
+            "",
+            "not json",
+            "[[]",
+            '[{"tag_name":"v1.2.3"}]',
+            '[{"not_a_page":[]}]',
+            '[[{"tag_name":7}]]',
+            '[[{"tag_name":null}]]',
+            '[[{"draft":true}]]',
+        ):
+            with self.subTest(stdout=stdout):
+                result, calls = self.release_check(stdout)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("invalid release list", result.stderr)
+                self.assertIn("could not verify whether release v1.2.3 exists", result.stderr)
+                self.assertEqual(len(calls), 1)
+
+    def test_release_creation_failure_is_propagated(self):
+        result, calls = self.release_check(create_status=22)
+        self.assertEqual(result.returncode, 22)
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(calls[1].startswith("release create v1.2.3 "))
+
+    def test_every_run_block_is_valid_bash(self):
+        scripts = workflow_run_scripts(self.build_workflow) + workflow_run_scripts(self.mirror_workflow)
+        self.assertGreaterEqual(len(scripts), 10)
+        for index, script in enumerate(scripts):
+            with self.subTest(block=index):
+                syntax = subprocess.run(
+                    [BASH, "--noprofile", "--norc", "-n"],
+                    input=script,
+                    text=True,
+                    encoding="utf-8",
+                    capture_output=True,
+                    timeout=5,
+                    check=False,
+                )
+                self.assertEqual(syntax.returncode, 0, syntax.stderr)
 
 
 if __name__ == "__main__":
