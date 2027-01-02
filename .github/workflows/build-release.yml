@@ -62,13 +62,13 @@ jobs:
           west update --narrow -o=--depth=1
           west zephyr-export
           echo "BIANLIU_ZEPHYR_BASE=$(pwd)/$zephyr_dir" >> "$GITHUB_ENV"
-      - name: Run message, router and startup Ztests
+      - name: Run message, router, startup and run_led Ztests
         shell: bash
         env:
           ZEPHYR_TOOLCHAIN_VARIANT: host
         run: |
           cd "$RUNNER_TEMP/zephyr_ws"
-          for module in message router startup; do
+          for module in message router startup run_led; do
             echo "::group::Ztest $module"
             build_dir="$GITHUB_WORKSPACE/build/ztest/$module"
             west build -b native_sim/native/64 -d "$build_dir" "$GITHUB_WORKSPACE/tests/$module"

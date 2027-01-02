@@ -26,12 +26,13 @@ EXPECTED_ZEPHYR = "4.5.1"
 QT_VERSION = "6.12.0"
 DESKTOP_PROFILES = {"Debug": "debug", "Release": "release"}
 DESKTOP_ACTIONS = {"desktop", "desktop-rebuild", "desktop-clean", "desktop-test"}
-FIRMWARE_TEST_SUITES = ("tests/message", "tests/router", "tests/startup")
+FIRMWARE_TEST_SUITES = ("tests/message", "tests/router", "tests/startup", "tests/run_led")
 # Twister scenario names expected from the module suites under tests/.
 FIRMWARE_TEST_SCENARIOS = (
     "bianliu_comm.message",
     "bianliu_comm.router",
     "bianliu_comm.startup",
+    "bianliu_comm.run_led",
 )
 FIRMWARE_TEST_PLATFORM = "qemu_x86"
 # Measured on Windows: twister drained the QEMU console at roughly 60 B/s; see test_firmware().

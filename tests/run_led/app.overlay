@@ -1,0 +1,15 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+
+/ {
+	aliases {
+		led0 = &run_led_test;
+	};
+
+	fake_leds: fake-leds {
+		compatible = "zephyr,fake-leds";
+
+		run_led_test: run-led {
+			label = "D6 test";
+		};
+	};
+};
