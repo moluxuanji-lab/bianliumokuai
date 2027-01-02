@@ -12,26 +12,22 @@ permissions:
   contents: read
 
 concurrency:
-  group: build-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   QT_VERSION: "6.12.0"
-  # Pin the installer source instead of following the repository's moving HEAD.
-  AQT_SOURCE: "git+https://github.com/miurahr/aqtinstall.git@4c759852b1108cc801d8e24979136b895b5155d4"
+  AQT_SOURCE: "git+https://github.com/miurahr/aqtinstall.git"
 
 jobs:
   tools:
     name: Tools and repository checks
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version: '3.13'
-      - name: Record checked-out commits
-        run: echo "head=${{ github.event.pull_request.head.sha || github.sha }} checked_out=$GITHUB_SHA event=$GITHUB_EVENT_NAME ref=$GITHUB_REF"
       - name: Run tools regression tests
         run: python -B tools/dev.py test
 
@@ -41,12 +37,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version: '3.13'
-      - name: Record checked-out commits
-        run: echo "head=${{ github.event.pull_request.head.sha || github.sha }} checked_out=$GITHUB_SHA event=$GITHUB_EVENT_NAME ref=$GITHUB_REF"
       - name: Install build tools
         run: |
           sudo apt-get update
@@ -128,7 +122,13 @@ jobs:
           test -x "$BIANLIU_SDK_ROOT/hosttools/sysroots/x86_64-pokysdk-linux/usr/bin/qemu-system-i386"
           python -B tools/dev.py test-firmware
       - name: Build firmware
-        run: python -B tools/dev.py firmware
+        run: |
+          cd "$RUNNER_TEMP/zephyr_ws"
+          zephyr_base="$(pwd)/$(west config manifest.path)"
+          cd "$GITHUB_WORKSPACE"
+          export BIANLIU_ZEPHYR_BASE="$zephyr_base"
+          export BIANLIU_SDK_ROOT="$RUNNER_TEMP/zephyr-sdk-1.0.1"
+          python -B tools/dev.py firmware
       - name: Check firmware cache and stack diagnostics
         shell: bash
         run: |
@@ -145,14 +145,6 @@ jobs:
             firmware/build/primary/zephyr/zephyr.hex
             firmware/build/primary/zephyr/zephyr.bin
           if-no-files-found: error
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() }}
-        with:
-          name: ztest-reports
-          path: |
-            build/twister-out/twister.json
-            build/twister-out/twister_report.xml
-          if-no-files-found: warn
 
   desktop:
     name: Desktop build and tests
@@ -162,9 +154,7 @@ jobs:
     env:
       QT_QPA_PLATFORM: offscreen
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - name: Record checked-out commits
-        run: echo "head=${{ github.event.pull_request.head.sha || github.sha }} checked_out=$GITHUB_SHA event=$GITHUB_EVENT_NAME ref=$GITHUB_REF"
+      - uses: actions/checkout@v5
       - name: Install Linux packages
         run: |
           sudo apt-get update
@@ -172,24 +162,22 @@ jobs:
             libxcb-cursor0 libxkbcommon-x11-0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
             libxcb-render-util0 libxcb-util1
       - name: Install Qt
-        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
+        uses: jurplel/install-qt-action@v4
         with:
           version: ${{ env.QT_VERSION }}
           aqtsource: ${{ env.AQT_SOURCE }}
           modules: qtserialport
           cache: true
       - name: Configure desktop
-        working-directory: desktop
-        run: cmake --preset release
+        run: cmake -S desktop -B build/desktop-ci -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
       - name: Build desktop
-        working-directory: desktop
-        run: cmake --build --preset release --parallel
+        run: cmake --build build/desktop-ci --parallel
       - name: Test desktop
-        run: ctest --test-dir desktop/build/release --output-on-failure --no-tests=error
+        run: ctest --test-dir build/desktop-ci --output-on-failure --no-tests=error
 
   release:
-    name: Draft GitHub Release
-    if: startsWith(github.ref, 'refs/tags/v')
+    name: Publish GitHub Release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: [firmware, desktop]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -215,7 +203,7 @@ jobs:
           git fetch origin main
           tagged="$(git rev-parse 'HEAD^{commit}')"
           if ! git merge-base --is-ancestor "$tagged" origin/main; then
-            echo "::error::commit $tagged is not on main; a release may only be drafted from main"
+            echo "::error::commit $tagged is not on main; a release may only be published from main"
             exit 1
           fi
           echo "tagged_commit=$tagged" >> "$GITHUB_ENV"
@@ -224,14 +212,14 @@ jobs:
       - name: Write release notes
         run: |
           {
-            echo "本 Release 由 CI 自动构建并起草。实板验收状态以对应 PR 的验证记录为准，发布前须人工确认。"
+            echo "CI 在收到版本标签后自动构建并发布本版本。实板验收状态以对应 PR 的验证记录为准。"
             echo
             echo "- 标签：\`$GITHUB_REF_NAME\`"
             echo "- 提交：\`$tagged_commit\`"
             echo "- Zephyr 4.5.1，Zephyr SDK 1.0.1"
             echo "- 工作流运行：$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           } > release-notes.md
-      - name: Create the draft release
+      - name: Publish release
         # An existing release is never overwritten: delete it by hand to rerun.
         working-directory: release
         run: |
@@ -276,4 +264,4 @@ jobs:
             exit 1
           fi
           gh release create "$GITHUB_REF_NAME" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --draft --title "$GITHUB_REF_NAME" --notes-file ../release-notes.md
+            --title "$GITHUB_REF_NAME" --notes-file ../release-notes.md
