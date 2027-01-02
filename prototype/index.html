@@ -1006,7 +1006,7 @@ td.wrap { white-space: normal; }
         <div class="page-header">
           <div>
             <h1 class="page-title">总览与拓扑</h1>
-            <p class="page-subtitle">STM32F765VGT6 + Zephyr 4.5.0 · 上位机侧 (ETH/CAN1/CAN2/RS485) ↔ DSP 侧 (USB/CAN3) 双向扇出路由</p>
+            <p class="page-subtitle">STM32F765VGT6 + Zephyr 4.5.1 · 上位机侧 (ETH/CAN1/CAN2/RS485) ↔ DSP 侧 (USB/CAN3) 双向扇出路由</p>
           </div>
           <div class="header-actions">
             <span class="badge badge-m5">固件基线 0.6.0-m5</span>
@@ -1592,7 +1592,7 @@ td.wrap { white-space: normal; }
                 <tbody id="threadStackBody"></tbody>
               </table>
             </div>
-            <p class="text-muted" style="font-size:11px;margin:8px 0 0;">注：目标板启用硬件 MPU_STACK_GUARD，与 Zephyr 4.5.0 的 STACK_SENTINEL 互斥；线程栈峰值数据为估算参考，真实水位须在实板通过 <code>kernel thread stacks</code> 采集。</p>
+            <p class="text-muted" style="font-size:11px;margin:8px 0 0;">注：目标板启用硬件 MPU_STACK_GUARD，与 Zephyr 4.5.1 的 STACK_SENTINEL 互斥；线程栈峰值数据为估算参考，真实水位须在实板通过 <code>kernel thread stacks</code> 采集。</p>
           </div>
 
           <div class="card">
@@ -2601,7 +2601,7 @@ const ShellEngine = {
       for (const p of PORT_ORDER) {
         const s = SimBoard.ports[p].stats;
         out(`${p} rx=${s.rx_messages} rx_bytes=${s.rx_bytes} dispatched=${s.rx_dispatched} rx_drop=${s.rx_dropped} invalid=${s.validation_errors} unsupported=${s.unsupported} ingress_full=${s.ingress_full}`);
-        out(`  queued=${s.tx_enqueued} tx=${s.tx_messages} tx_bytes=${s.tx_bytes} tx_drop=${s.tx_dropped} tx_full=${s.tx_full} tx_error=${s.tx_errors} tx_purged=${s.tx_purged}`);
+        out(`  tx_enqueued=${s.tx_enqueued} tx=${s.tx_messages} tx_bytes=${s.tx_bytes} tx_drop=${s.tx_dropped} tx_full=${s.tx_full} tx_error=${s.tx_errors} tx_purged=${s.tx_purged}`);
       }
       return lines;
     }
@@ -4137,7 +4137,7 @@ function refreshAllUI() {
 // 初始化运行
 SimBoard.init();
 renderMsgLabPreview();
-appendTerm('*** Booting Zephyr OS build v4.5.0 (SIMULATED PROTOTYPE) ***', 'log');
+appendTerm('*** Booting Zephyr OS build v4.5.1 (SIMULATED PROTOTYPE) ***', 'log');
 appendTerm('bianliu_comm 0.6.0-m5; protocol=1; phase=M5', 'ok');
 appendTerm('输入 help 查看全部可用命令，或点击右侧快捷命令面板。', 'log');
 refreshAllUI();

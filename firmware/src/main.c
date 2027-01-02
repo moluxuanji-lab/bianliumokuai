@@ -1,52 +1,67 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include <zephyr/drivers/gpio.h>
-#include <zephyr/kernel.h>
-#include <zephyr/logging/log.h>
-#include <run_led.h>
 #include <router.h>
+#include <run_led.h>
+#include <startup.h>
 
-LOG_MODULE_REGISTER(comm_main, LOG_LEVEL_INF);
+static const struct gpio_dt_spec board_pins[COMM_STARTUP_PIN_COUNT] = {
+	[COMM_STARTUP_PIN_USB_POWER] =
+		GPIO_DT_SPEC_GET(DT_PATH(zephyr_user), usb_power_gpios),
+	[COMM_STARTUP_PIN_RS485_DE] =
+		GPIO_DT_SPEC_GET(DT_PATH(zephyr_user), rs485_de_gpios),
+	[COMM_STARTUP_PIN_USB_OC] =
+		GPIO_DT_SPEC_GET(DT_PATH(zephyr_user), usb_oc_gpios),
+};
 
-static const struct gpio_dt_spec usb_power =
-	GPIO_DT_SPEC_GET(DT_PATH(zephyr_user), usb_power_gpios);
-static const struct gpio_dt_spec rs485_de =
-	GPIO_DT_SPEC_GET(DT_PATH(zephyr_user), rs485_de_gpios);
-static const struct gpio_dt_spec usb_oc =
-	GPIO_DT_SPEC_GET(DT_PATH(zephyr_user), usb_oc_gpios);
+static bool board_gpio_is_ready(void *ctx, enum comm_startup_pin pin)
+{
+	ARG_UNUSED(ctx);
+	return gpio_is_ready_dt(&board_pins[pin]);
+}
+
+static int board_gpio_configure(void *ctx, enum comm_startup_pin pin,
+				enum comm_startup_pin_config config)
+{
+	gpio_flags_t flags = config == COMM_STARTUP_CONFIG_INPUT
+				     ? GPIO_INPUT
+				     : GPIO_OUTPUT_INACTIVE;
+
+	ARG_UNUSED(ctx);
+	return gpio_pin_configure_dt(&board_pins[pin], flags);
+}
+
+static int board_router_init(void *ctx)
+{
+	ARG_UNUSED(ctx);
+	return comm_router_init();
+}
+
+static int board_led_init(void *ctx)
+{
+	ARG_UNUSED(ctx);
+	return run_led_init();
+}
+
+static int board_led_set_mode(void *ctx, enum comm_startup_led_mode mode)
+{
+	ARG_UNUSED(ctx);
+	return run_led_set_mode(mode == COMM_STARTUP_LED_FAULT
+					? RUN_LED_FAULT
+					: RUN_LED_RUNNING);
+}
+
+static const struct comm_startup_io board_io = {
+	.is_ready = board_gpio_is_ready,
+	.configure = board_gpio_configure,
+	.init_router = board_router_init,
+	.led_init = board_led_init,
+	.led_set_mode = board_led_set_mode,
+};
 
 int main(void)
 {
-	bool fault = false;
-	int led_err = run_led_init();
+	struct comm_startup_state state;
 
-	if (!gpio_is_ready_dt(&usb_power) || !gpio_is_ready_dt(&rs485_de) ||
-	    !gpio_is_ready_dt(&usb_oc)) {
-		LOG_ERR("Safety GPIO device unavailable");
-		fault = true;
-	} else if (gpio_pin_configure_dt(&usb_power, GPIO_OUTPUT_INACTIVE) != 0 ||
-		   gpio_pin_configure_dt(&rs485_de, GPIO_OUTPUT_INACTIVE) != 0 ||
-		   gpio_pin_configure_dt(&usb_oc, GPIO_INPUT) != 0) {
-		LOG_ERR("Safety GPIO initialization failed");
-		fault = true;
-	}
-	if (led_err != 0) {
-		LOG_ERR("D6 initialization failed (%d)", led_err);
-		fault = true;
-	}
-	if (comm_router_init() != 0) {
-		LOG_ERR("Router initialization failed");
-		fault = true;
-	}
-	if (led_err == 0) {
-		led_err = run_led_set_mode(fault ? RUN_LED_FAULT : RUN_LED_RUNNING);
-		if (led_err != 0) {
-			LOG_ERR("D6 mode setup failed (%d)", led_err);
-			fault = true;
-		}
-	}
-	LOG_INF("Bianliu %s: ready; physical communication links disabled", COMM_APP_VERSION);
-	LOG_INF("USB VBUS disabled; RS485 DE inactive; D6 %s",
-		led_err != 0 ? "unavailable" :
-		(fault ? "fault blink at 4 Hz" : "running blink at 1 Hz"));
+	comm_startup_init(&board_io, NULL, &state);
 	return 0;
 }

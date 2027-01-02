@@ -6,7 +6,7 @@
 #include <zephyr/shell/shell.h>
 #include <router.h>
 
-LOG_MODULE_REGISTER(comm_shell, LOG_LEVEL_INF);
+LOG_MODULE_REGISTER(comm_shell);
 
 static int cmd_version(const struct shell *shell, size_t argc, char **argv)
 {
@@ -45,6 +45,7 @@ static int cmd_stats(const struct shell *shell, size_t argc, char **argv)
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
 	if (err != 0) {
+		shell_error(shell, "Router unavailable (%d)", err);
 		return err;
 	}
 	for (enum comm_port i = COMM_PORT_ETH; i < COMM_PORT_COUNT; i++) {
@@ -57,7 +58,7 @@ static int cmd_stats(const struct shell *shell, size_t argc, char **argv)
 			    (unsigned long long)s->rx_dropped,
 			    (unsigned long long)s->validation_errors,
 			    (unsigned long long)s->unsupported, (unsigned long long)s->ingress_full);
-		shell_print(shell, "  queued=%llu tx=%llu tx_bytes=%llu tx_drop=%llu "
+		shell_print(shell, "  tx_enqueued=%llu tx=%llu tx_bytes=%llu tx_drop=%llu "
 			    "tx_full=%llu tx_error=%llu tx_purged=%llu",
 			    (unsigned long long)s->tx_enqueued, (unsigned long long)s->tx_messages,
 			    (unsigned long long)s->tx_bytes, (unsigned long long)s->tx_dropped,
@@ -82,6 +83,7 @@ static int cmd_enable(const struct shell *shell, size_t argc, char **argv)
 	enabled = strcmp(argv[2], "on") == 0;
 	err = comm_router_set_enabled(port, enabled);
 	if (err != 0) {
+		shell_error(shell, "Router unavailable (%d)", err);
 		return err;
 	}
 	LOG_INF("Port %s administrative enable=%u (RAM only)", comm_port_name(port), enabled);

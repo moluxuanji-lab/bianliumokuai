@@ -1,6 +1,6 @@
 # 变流模块通讯板
 
-基于 Zephyr 4.5.1 的独立应用。首轮包含 STM32F765VG 板级启动配置、统一消息编解码、六口路由内核。**实板尚未验证，六个物理通信接口均未启动。**
+基于 Zephyr 4.5.1 的独立应用。首轮包含 STM32F765VG 板级启动配置、统一消息编解码、六口路由内核。已完成实板 SWD/RTT 启动及基础状态核验，六个物理通信接口尚未接入。具体验证范围见 [BRINGUP.md](docs/BRINGUP.md)。
 
 本仓库自有代码采用 GPL-3.0-or-later，覆盖 `firmware/`、`.github/`、`tests/`、`tools/`、`prototype/` 以及 `desktop/` 下除 `third_party/` 外的源码；`desktop/third_party/` 下的第三方组件以 ElaWidgetTools（MIT License）为主，个别文件（如 `qt6.natvis`）保留上游自身许可声明，其余第三方代码沿用各自目录或源文件中的许可证声明。
 
@@ -10,7 +10,7 @@
 | --- | --- |
 | `docs/` | 原始需求与引脚基线、SRS 修订、功能设计文档、协议/接口说明、实板验收与状态记录 |
 | `firmware/` | Zephyr 固件应用（板级定义、`src/`、`include/`、构建脚本） |
-| `tests/` | 按模块组织的测试源（当前：`message`、`router`） |
+| `tests/` | 按模块组织的测试源（当前：`message`、`router`、`startup`） |
 | `tools/` | 开发入口、构建清理、发布打包与工具回归测试 |
 | `desktop/` | Qt 上位机源码（ElaWidgetTools 空窗口工程，见 `desktop/UPSTREAM.md`） |
 
@@ -22,11 +22,22 @@
 
 ## 开发原则
 
-- `C:\Users\JINGJINGPENG\zephyr_workspace` 整个目录只读，不修改 Zephyr、依赖模块、west manifest 或工作区设置。
+- `%USERPROFILE%\zephyr_workspace` 整个目录只读，不修改 Zephyr、依赖模块、west manifest 或工作区设置。
 - 应用、板级文件、测试、构建缓存和输出全部位于本工程；不向 Zephyr 源码树打补丁。
 - 先完成最小实现并验证，再逐口、逐功能扩展。非路由功能优先使用 Zephyr 原生子系统，能力不匹配时修订 SRS。
 
 ## 构建
+
+用 VS Code 打开仓库根目录的 `bianliumokuai.code-workspace`。它把 `firmware` 和
+`../../../zephyr_workspace/zephyrproject` 分别作为应用和 West 工作区。此相对路径适用于
+`%USERPROFILE%/Project/FireSystem/bianliumokuai` 的布局。两台电脑各自设置
+`ZEPHYR_BASE` 和 `ZEPHYR_SDK_INSTALL_DIR`，前者应指向该 West 工作区的 `deps/zephyr`。
+Qt 工具按系统盘下的 `Qt/6.12.0/mingw_64` 和 `Qt/Tools` 布局配置。
+
+`tools/dev.py` 读取共享的 `.bianliu.json`，默认环境脚本是当前用户的
+`~/.zinstaller/env.ps1`。需要单机覆盖时，在仓库根目录新建 Git 忽略的
+`.bianliu.local.json`，例如 `{"envScript": "tools/custom-env.ps1"}`。
+相对路径以仓库根目录为准。工具路径优先使用环境变量，其次是单机配置，再用共享配置。
 
 现有依赖：Zephyr 4.5.1 工作区、Zephyr SDK 1.0.1、`.zinstaller` Python/主机工具。无需下载依赖。
 
@@ -34,16 +45,23 @@
 
 ```powershell
 python tools/dev.py doctor
+python tools/dev.py init
 python tools/dev.py firmware
 python tools/dev.py firmware-rebuild
 python tools/dev.py firmware-clean
+python tools/dev.py test-firmware
+python tools/dev.py test
 python tools/dev.py desktop --profile Debug
+python tools/dev.py desktop-rebuild --profile Debug
 python tools/dev.py desktop-test --profile Debug
 python tools/dev.py desktop-clean --profile Debug
-python tools/dev.py test
 ```
 
-`tools/dev.py` 支持通过 `BIANLIU_ZEPHYR_BASE`、`BIANLIU_SDK_ROOT`、`BIANLIU_ENV_SCRIPT`、`BIANLIU_QT_DIR`、`BIANLIU_CMAKE`、`BIANLIU_NINJA`、`BIANLIU_MINGW_BIN` 覆盖工具路径。固件构建由 `tools/build_firmware.py` 执行：它读取 `firmware/.vscode/settings.json` 中当前激活的 Workbench 构建配置（配置名和板名），使用与 Workbench Build 相同的 `west build` 参数和构建目录 `firmware/build/<配置名>`（默认 `firmware/build/primary`），并复用 CMakeLists 配置的 `firmware/build/workbench-cache` 缓存；因此 Workbench 点击 Build 与命令行构建共享同一构建树和产物。命令行在此基础上额外检查只读工作区布局、Zephyr 4.5.1、构建 warning 以及 BIN ≤384 KiB / 静态 RAM ≤256 KiB 预算并打印内存报告。脚本在当前进程设置 `PYTHONDONTWRITEBYTECODE=1`，应用不得放入只读 Zephyr 工作区内，脚本会拒绝该布局。脚本不注册 Workbench 应用，避免注册操作修改原工作区配置。
+`doctor` 打印解析到的工具路径；`init` 只检查工具和 Zephyr 版本，不生成任何文件。`test-firmware` 经 twister 在 `qemu_x86` 上运行模块测试（见 [tests/README.md](tests/README.md)），结果是仿真结果；`test` 运行 `tools/test_*.py` 的离线回归。
+
+桌面端命令的 `--profile Debug` 和 `--profile Release` 分别对应 `desktop/CMakePresets.json` 中的 `debug` 和 `release` 预设。`--jobs` 设置构建并行度。`--profile` 和 `--jobs` 仅适用于桌面端命令。
+
+`tools/dev.py` 支持通过 `BIANLIU_ZEPHYR_BASE`、`BIANLIU_SDK_ROOT`、`BIANLIU_ENV_SCRIPT`、`BIANLIU_QT_DIR`、`BIANLIU_CMAKE`、`BIANLIU_NINJA`、`BIANLIU_MINGW_BIN` 覆盖工具路径。本机路径也可以放在仓库根目录的 `.bianliu.local.json`（已被忽略，不提交），键为 `zephyrBase`、`sdk`、`envScript`、`qtRoot`、`qt`、`cmake`、`ninja`、`mingw`；环境变量优先于该文件，文件不是合法 JSON 对象时脚本直接报错。Windows 上给出 `envScript` 时，west 命令通过 `powershell -NoProfile -ExecutionPolicy Bypass` 在当前进程加载该脚本执行，不改变系统执行策略。固件构建由 `tools/build_firmware.py` 执行：它读取 `firmware/.vscode/settings.json` 中当前激活的 Workbench 构建配置（配置名和板名），使用与 Workbench Build 相同的 `west build` 参数和构建目录 `firmware/build/<配置名>`（默认 `firmware/build/primary`），并复用 CMakeLists 配置的 `firmware/build/workbench-cache` 缓存；因此 Workbench 点击 Build 与命令行构建共享同一构建树和产物。命令行在此基础上额外检查只读工作区布局、Zephyr 4.5.1、构建 warning（编译器、CMake、Kconfig/dtc 的任何告警行都会使构建失败）以及 BIN ≤384 KiB / 静态 RAM ≤256 KiB 预算并打印内存报告。脚本在当前进程设置 `PYTHONDONTWRITEBYTECODE=1`，应用不得放入只读 Zephyr 工作区内，脚本会拒绝该布局。脚本不注册 Workbench 应用，避免注册操作修改原工作区配置。
 
 - `firmware/build/primary`：Workbench 与命令行共用的目标板编译目录；`firmware/build/workbench-cache` 为工具链能力缓存。
 
@@ -76,9 +94,10 @@ route status
 route stats
 route enable usb off
 route enable usb on
+kernel thread stacks
 ```
 
-端口名固定为 `eth can1 can2 rs485 usb can3`，区分大小写。开关只保存在 RAM，复位后默认全部启用；启用不等于链路就绪。只有后续物理适配器才能设置 `ready`，Shell 不提供模拟就绪或业务注入命令。
+端口名固定为 `eth can1 can2 rs485 usb can3`，区分大小写。开关只保存在 RAM，复位后默认全部启用；启用不等于链路就绪。只有后续物理适配器才能设置 `ready`，Shell 不提供模拟就绪或业务注入命令。`kernel thread stacks` 是 Zephyr 自带命令，按线程列出未用栈字节数，可用于 NFR-014 的栈水位读取；`route stats` 中的 `tx_enqueued` 是累计入队计数，`route status` 中的 `tx_queue` 才是当前队列深度。
 
 ## 路由接口
 

@@ -1,44 +1,110 @@
 # 验证记录
 
-日期：2027-01-02（实板更新）。版本：0.1.0。Zephyr 4.5.1、SDK 1.0.1、GNU Arm 14.3.0，Windows 原生构建。
+日期：2027-01-02（PR #12 评审修复合并阶段）。版本：0.1.0。Zephyr 4.5.1、SDK 1.0.1、GNU Arm 14.3.0，Windows 原生构建。
 
-## RTT 缓存一致性修复与构建
+**当前评审修复 head 的编译、离线工具测试和 QEMU 模块测试见下；该 head 尚未执行实板验收，阻塞合并。** 文中 2027-01-01（`main`）与 2027-01-02（旧 PR #12 head）的实板数据仅作历史依据，不替代当前提交复验。
 
-- 当前修复在 `firmware/prj.conf` 设置 `CONFIG_SEGGER_RTT_SECTION_DTCM=y` 和 `CONFIG_SEGGER_RTT_BUFFER_SIZE_UP=4096`，把 RTT 控制块、上行/下行环放入非缓存 DTCM，并扩大上行突发缓冲；未修改 `zephyr_workspace` 或 option bytes。
-- `python tools/dev.py firmware` 构建成功，退出 0；`build-firmware.log` 实际检查 warning 模式 0 行。生成 `.config` 为 `CONFIG_DCACHE=y`、`CONFIG_SEGGER_RTT_SECTION_DTCM=y`、`CONFIG_SEGGER_RTT_BUFFER_SIZE_UP=4096`、`CONFIG_SEGGER_RTT_BUFFER_SIZE_DOWN=16`、`CONFIG_SEGGER_RTT_MODE_NO_BLOCK_SKIP=y`。
-- 新开发 BIN 为 68,152 B，SHA-256 `CF413CA07BFDB58C798A36C3C19DC84616ACBC32B682A3ED34A436A389F14DDE`；HEX SHA-256 `5643C13596F2D3D709D1D2C4C0CC980114FAA5AF51CBAD1EBAF48622D50EE33E`。ELF `size`：text 63,428 B、data 4,720 B、bss 134,474 B，静态 RAM 139,194 B；FLASH 预算 384 KiB、RAM 预算 256 KiB。
-- 链接 map 与 ELF：`.dtcm_data` 位于 `0x20000000`，总 `0x10B8` B；`_acDownBuffer=0x20000000`（16 B）、`_acUpBuffer=0x20000010`（4096 B）、`_SEGGER_RTT=0x20001010`（168 B）。DTCM 占用 4,280 B。原 `df9b066` BIN 63,880 B、哈希 `E54A1726...23DC`；新配置使 BIN 增加 4,272 B、静态 RAM 增加 3,064 B，仍在预算内。
-- `python tools/dev.py test`：41 项通过，2 项因 Windows 不允许创建符号链接而跳过（`OK (skipped=2)`）。桌面端测试不适用，本次不改 `desktop/`。## 实板验证（新 RTT 配置）
+## 当前评审修复 head（编译与软件测试）
 
-- 2027-01-02 使用 J-Link Commander/RTT Logger V10.12（S/N 已脱敏，SWD 1000 kHz）在 STM32F765VG 上执行 `loadfile`，Program & Verify 通过；独立 `savebin` 回读应用 Flash 前 68,152 B，SHA-256 与上述 BIN 完全一致。运行时 `CCR=0x00040210`（D-Cache/I-Cache 仍启用），但 RTT 地址已移出可缓存 SRAM0。
-- 新镜像连续运行 3 轮实板 RTT 回归，每轮覆盖启动日志及 `version`、`status`、`route status`、`route stats`、`kernel thread stacks`、`route enable usb off`、`route status`、`route enable usb on`、`route status` 共 9 条命令：
-  - 第 1、3 轮：RTT Logger 文件完整匹配全部 9 条响应及提示符；`route stats` 完整 959 字符，六口计数全零；`kernel thread stacks` 639 字符。
-  - 第 2 轮：JLinkRTTLogger V10.12 的捕获文件丢失个别回显字符，并在 `route enable usb on` 处未捕获即时回复；但立即转储目标 `_acUpBuffer`，RAM 中完整含 `usb enabled=1; readiness is controlled by its adapter`、两条状态输出、全部 `route stats`/线程栈输出以及正确完整的回显。目标命令执行成功，延迟日志同时记录 `Port usb administrative enable=1 (RAM only)`。因此该轮按目标侧完整输出判通过，同时保留 host Logger 捕获不完整的事实。
-- 管理开关：off 后 `route status` 为 `usb enabled=0 ready=0 tx_queue=0/16`，其余五口 `enabled=1 ready=0 tx_queue=0/16`；on 后恢复 `usb enabled=1 ready=0`。关闭后再次复位，`status` 显示 `usb enabled=1 ready=0`，确认 RAM 管理开关恢复默认启用。
-- 修复结论：RTT 的 D-Cache 一致性缺陷和 1 KiB 突发丢数据已由 DTCM+4 KiB 配置修复并在实板验证。JLinkRTTLogger V10.12 自身的缓冲/捕获误差不等于目标丢包；不得只凭其文件尾部或缺失单字符判固件失败，应同时转储目标 ring 核对。`SEGGER_RTT_INIT_MODE_STRONG_CHECK` 在热复位后保留旧 ring 是当前有意配置，验收脚本应从复位后的新启动日志基线开始统计。
+- `python tools/dev.py firmware`：退出码 0，无编译告警；STM32F765VG 目标镜像 BIN 68,464 B，SHA-256 `6654023A008A3C05E60AC6ADC5009DCB1D03BB67DE334AEFC402F8D68E8D7613`；HEX SHA-256 `946C7BF01A2C46AC2BDB79B4BFDDE7242C87B4AC9F3804F6AF293186ABAB0E78`。
+- ELF `size`：text 63,736 B、data 4,720 B、bss 134,474 B；静态 RAM 139,194 B（预算 384/256 KiB）。`.config` 含 `CONFIG_ARM_MPU=y`、`CONFIG_HW_STACK_PROTECTION=y`、`CONFIG_LED=y`、`CONFIG_LED_GPIO=y`、`CONFIG_SEGGER_RTT_SECTION_DTCM=y`、`CONFIG_SEGGER_RTT_BUFFER_SIZE_UP=4096`。
+- RTT 链接布局：`.dtcm_data` @ `0x20000000`，大小 `0x10B8` B，load address `0x0800FAB4`；`_acDownBuffer=0x20000000`（16 B）、`_acUpBuffer=0x20000010`（4096 B）、`_SEGGER_RTT=0x20001010`（168 B，符号位于 `.dtcm_data` 末段）。以当前 ELF/map 为准。
+- `python tools/dev.py test`：109 个用例，107 通过、2 跳过（Windows 不允许创建符号链接），退出码 0。
+- `python tools/dev.py test-firmware`：Twister 在 `qemu_x86` 上执行 `message`、`router`、`startup`、`run_led` 四套共 44 个用例，全部通过。`startup` 10 项覆盖正常启动选择 1 Hz 模式、三个安全 GPIO 不可用/配置失败、D6 初始化与模式设置失败，以及 Router 初始化失败时无 `ready`、D6 进入 4 Hz 和 Shell 返回 `Router unavailable (-13)`；`run_led` 6 项覆盖 1 Hz/4 Hz 周期、重复设置、模式切换及驱动错误恢复。
+- 当前评审修复内容：合入 `main` 的 `startup.c`/`tests/startup` 重构，`startup` 负责故障判定和启动横幅，`run_led` 负责 D6 调度；失败时不打印 `ready`。`tests/run_led` 在 `bianliu_comm_f765vg` 下通过 `boards/bianliu_comm_f765vg.overlay` 禁用 `status_led`，并设置 `CONFIG_LED_GPIO=n`，测试镜像不再配置实际 PE10；在 QEMU 测试中同样仅使用 `led_fake`。
+- `tests/run_led` 的 `bianliu_comm_f765vg` 目标测试镜像构建成功：BIN 36,648 B，SHA-256 `B6BF9B27DBA3035A07C00FC1A4A0DCD1A4BE98DCFFA9778DAB5BDD72259B13B1`；构建后 `.config` 为 `CONFIG_LED_FAKE=y`、`# CONFIG_LED_GPIO is not set`，设备树中 `status_led` 为 `disabled` 且 `led0` 指向 `run_led_test`。这是配置/构建核对，未烧录。
+- 当前 head 未执行实板烧录、RTT 回归、PE10 1 Hz/4 Hz 采样和新的启动路径故障注入。合并前须以当前提交在隔离台架完成复验，尤其是 Router/安全 GPIO 失败时无 `ready` 且 D6 以 4 Hz 闪烁。
 
-## 同分支功能回归依据
+## PR #12 历史实板记录（旧 head，不替代当前提交）
 
-- `run_led` 实板 Ztest 在代码基线 `df9b066` 构建并烧录，使用 `led_fake` 驱动，6 项全部通过（`pass=6, fail=0, skip=0`，耗时 3.488 s）；本次仅改 RTT 配置，未改运行灯或测试源码。
-- PE10 正常 1 Hz：对 `df9b066` 采样 151 点、9 次边沿，以暂停点 CycleCnt 按 216 MHz 折算半周期均值 499.199 ms（范围 469.559～530.627 ms）；PC7/PD8 输出为低，PC6 过流输入为高。新镜像启动日志确认仍进入 `D6 running blink at 1 Hz`。
-- PE10 故障 4 Hz：对未修改 `df9b066` 生产镜像用 GDB 硬件断点令启动期 `comm_router_init()` 返回 -11，真实代码计算 `RUN_LED_FAULT=2`；日志含 `Router initialization failed`、`D6 fault blink at 4 Hz`，ODR 半周期均值 125.087 ms（111.297～130.916 ms）。这是调试器注入结论，不代表真实过流保护已实现，也不是示波器电气波形。
-- 2026-12-31 历史基线：BIN 63,880 B/HEX SHA-256 `2C91BE...F6096`；首次 RTT 旧字节回显、配置证据和后续根因归类保留在 `build/rtt-investigation/rtt-root-cause-report.md`（未跟踪）。
+### RTT DTCM + 4 KiB 上行缓冲（`b8aaff9`）
+
+- 旧 `b8aaff9` 在 `firmware/prj.conf` 设置 `CONFIG_SEGGER_RTT_SECTION_DTCM=y`、`CONFIG_SEGGER_RTT_BUFFER_SIZE_UP=4096`。BIN 68,152 B，SHA-256 `CF413CA07BFDB58C798A36C3C19DC84616ACBC32B682A3ED34A436A389F14DDE`；当时 `.dtcm_data @ 0x20000000` 共 4,280 B，`_acDownBuffer=0x20000000`、`_acUpBuffer=0x20000010`、`_SEGGER_RTT=0x20001010`；map/ELF 能确认 DTCM 布局和地址。独立 `savebin` 回读与 BIN 一致。
+- RTT 回归：旧 `b8aaff9` 连续 3 轮，每轮执行 `version`、`status`、`route status`、`route stats`、`kernel thread stacks`、`route enable usb off`、`route status`、`route enable usb on`、`route status` 共 9 条命令；第 1、3 轮 Logger 文件完整匹配，第 2 轮 Logger 捕获缺字/缺即时回复但目标 `_acUpBuffer` 转储完整含全部响应和正确回显。三轮目标侧均完整，`route stats` 959 字符、六口计数全零。该结果证明目标侧输出与命令执行在该旧镜像上完整，不推断缓存开启条件。
+- 开关与复位：off 后 `usb enabled=0 ready=0`、其余五口 enabled=1；on 后 `usb enabled=1 ready=0`；关闭后复位，`status` 再次为 `usb enabled=1 ready=0`。
+- **CCR 解释更正**：旧记录写 `CCR=0x00040210` 表示“D-Cache/I-Cache 仍启用”，与寄存器位定义相反。按本工程 CMSIS `core_cm7.h`，DC 为 bit 16、IC 为 bit 17、BP 为 bit 18；`0x00040210 & 0x00030000 == 0`，DC/IC 均为 0，仅 BP 置位。且同批原始日志读取的 RTT 控制块地址为 `0x20020410`，对应旧 `df9b066` 布局。现有证据不能证明缓存开启条件下的回归，也不足以把旧回显归因于 D-Cache。DTCM 迁移消除了未来开启缓存时的一致性风险，但当前不宣称已验证 DC/IC 开启场景；若要声明该场景，需补同一镜像运行期 CCR（DC/IC=1）、RTT 地址和命令回归记录。
+- **StrongCheck 与旧 ring**：旧 `df9b066` 和测试镜像的 `.rtt_buff_data` 为 NOLOAD，热复位后 RAM 可能保留旧环；生产 DTCM 镜像的 `.dtcm_data` 由启动代码从 Flash 拷入 `0x20000000`，会覆盖旧环和控制块。采集时应按当前 ELF/map 定位控制块，并以新启动横幅作为统计基线。
+- **冷上电 Trial 4 边界**：`cold-power-trial4-events.log` 记录重连时 `halted=true, restarted=true`，脚本调用了 `link.restart()`；177.665 ms 从重连算起，7 次尝试平均间隔不能约束最长盲区。该轮只能标为“人工断电后 SWD 重连恢复至状态回复”的观测，不能用于 SRS NFR-002 独立冷上电耗时；独立冷上电计时仍未验证。
+
+### `run_led` 与 PE10 历史实板结果（`df9b066`/`b8aaff9`）
+
+- 旧 `df9b066` 生产镜像正常 1 Hz：180 点/11 次边沿（后续 `b8aaff9` 复测）及早期 151 点/9 次边沿，半周期均值约 499.6 ms/499.2 ms；PC7/PD8 为低、PC6 过流输入为高。
+- 旧 `df9b066` 故障 4 Hz：GDB 硬件断点令启动期 `comm_router_init()` 返回 `-EINVAL`，日志含 `Router initialization failed`、`D6 fault blink at 4 Hz`，ODR 半周期均值约 125.1 ms。该结果是调试器注入，不代表真实过流保护已实现，也不是示波器电气波形；真实安全事件触发仍未验证。
+- 旧 `b8aaff9` 上 `run_led` 实板 Ztest 使用 `led_fake`，6 项全部通过（`pass=6, fail=0, skip=0`，耗时 3.488 s）。该旧测试镜像仍启用板级 `status-led` 与 `CONFIG_LED_GPIO=y`，启动时会配置 PE10；当前评审修复已通过板级 overlay 和 `CONFIG_LED_GPIO=n` 隔离，需在当前 head 重新核对 `.config`/设备树与实板结果。
+- 旧 `df9b066`/`b8aaff9` 的启动横幅来自旧 `main.c` 内联路径；当前 head 已改为 `startup.c` 统一判定，旧日志不替代当前提交复验。
+- 2026-12-31 历史基线：BIN 63,880 B/HEX SHA-256 `2C91BE...F6096`；旧自定义 RTT 段的回显/捕获取证保留在 `build/rtt-investigation/rtt-root-cause-report.md`（未跟踪）。原报告中对 `CCR=0x00040210` 位定义及“热复位普遍保留旧环”的推断已按本记录更正：该值是 DC/IC 均关闭，且 NOLOAD 保留只适用于旧自定义段/测试镜像。
+
+## 2027-01-01 `main` 历史验证（PR #4，`2663ce5`）
+
+- 运行代码验证提交：`2663ce515bb43bd1a3ce805c1448273a588390e7`。其后的纯文档提交不改变固件二进制；合并前仍按贡献指南复验最终提交。
+- STM32F765VG 目标镜像构建成功，设备树/Kconfig 无错误或配置警告。目标启用 MPU 硬件栈保护。
+- 开发 BIN 60,600 B；静态 RAM 134,723 B（text 60,220 / data 364 / bss 134,359），均小于 384/256 KiB 预算。CI `zephyr.bin` SHA-256 为 `597226A996230E904F1526B37E9C074F36649C71E2A8B2A57BB8B817D0F3DA38`，`zephyr.hex` SHA-256 为 `B2A803BE34C3536C57DE9BC2A6333E6CE45587FC6348CB99DF65A592096C2BF8`。
+- 已检查 Zephyr、STM32 HAL、CMSIS 和 SEGGER 的 Git 工作树均无改动。Zephyr 工作区保持只读；基线文件未修改。
+- 当时软件回归使用 `native_sim/native/64`，精确提交的 CI #53025115838 全绿：`message` 9/9、`router` 14/14、`startup` 11/11、桌面端 `ctest` 1/1、工具脚本 50/50。该记录是 `main` 历史基线；PR #12 合入后测试数量与用例以当前 head 记录为准。
+- 当时实板验收：J-Link/SWD 对 60,600 B 镜像执行擦除、编程和 `Program & Verify`；另起只读会话以 15 段 `CPU_ReadMem` 回读 60,600 B 与 CI BIN 逐字节一致。RTT 正常路径核对启动横幅、六口状态、`tx_queue`/`tx_enqueued`、栈水位和 USB 管理开关；GPIO 寄存器确认 PC7=0、PD8=0、PC6=1、PE10 约每 500 ms 翻转。`bd90a57` 的时钟、复位原因和 SWD-only 复用等完整台架记录仅作为历史证据保留，不替代当前提交复验。PR #4 已列出的外部仪表、目检与断电计时项目由维护者明确决定本轮不检，保持未验证且不阻塞；后续接口功能验收不受此决定影响。
+
 ## 可复现验证
 
-- 在仓库根目录执行 `python tools/dev.py firmware`；确认构建 warning 为 0，并检查 `firmware/build/primary/zephyr/zephyr.map`：`_acUpBuffer` 应在 `0x20000010`、`_SEGGER_RTT` 应在 `0x20001010`，均应位于 `.dtcm_data @ 0x20000000`。
-- 烧录 `firmware/build/primary/zephyr/zephyr.hex` 并独立回读；本次 BIN/HEX 哈希见上。`python tools/dev.py test` 应保持 41 通过、2 个 Windows symlink 跳过。
-- RTT 验收建议脚本在每轮复位后先记录新启动日志基线，执行全部 9 条命令并保存原始输出；若 JLinkRTTLogger 文件缺字或尾部异常，使用 J-Link `savebin` 转储 `_acUpBuffer`（4096 字节地址范围 `0x20000010..0x2000100F`），按控制块 WrOff/RdOff 环形还原并核对期望字符串。保存脚本、哈希、原始 ring、回读镜像和日志；证据归入被忽略的 `build/`，不提交进分支。
+- 在仓库根目录执行 `python tools/dev.py firmware`；确认构建告警为 0，并检查 `firmware/build/primary/zephyr/zephyr.map` 与 ELF 符号：`.dtcm_data @ 0x20000000`、`_acDownBuffer=0x20000000`、`_acUpBuffer=0x20000010`、`_SEGGER_RTT=0x20001010`。
+- `python tools/dev.py test` 应保持 107 通过、2 个 Windows symlink 跳过（共 109 项）。`python tools/dev.py test-firmware` 应执行四套 44 个用例并全部通过。
+- 烧录当前构建的 `firmware/build/primary/zephyr/zephyr.hex` 并独立回读；当前 head 的 BIN/HEX 哈希见上。实板记录必须注明当前提交和镜像哈希。
+- RTT 验收脚本在每轮复位后先记录新启动日志基线，执行全部 9 条命令并保存原始输出；若 JLinkRTTLogger 文件缺字或尾部异常，使用 J-Link `savebin` 转储 `_acUpBuffer`（4096 B @ `0x20000010`），按控制块 WrOff/RdOff 环形还原并核对。证据归入被忽略的 `build/`，不提交进分支。
+- `run_led` 实板 Ztest 构建前核对 `.config` 无 `CONFIG_LED_GPIO=y`，设备树中 `status_led` 为 disabled，确认测试启动不配置 PE10；使用 `led_fake` 验证调度，PE10 电气行为另行采样。
 
-## 尚未执行
+## 维护者明确不检项（未验证，不阻塞 PR #4）
 
-独立断电冷启动仪器计时、灯体目视/光学与示波器电压波形、真实安全事件触发 PE10 4 Hz、六口物理收发；CAN/RS485 分片重组；USB 运行期保护；Ethernet DMA/cache 压力；文件系统、持久化、MCUmgr/MCUboot、签名及回滚、看门狗和真实栈水位验收。以上不由编译、Ztest、调试器注入或寄存器采样推断为通过。
+维护者于 2027-01-01 明确不再检查 PH0 物理波形、GPIO 静态电压/上电毛刺、D6 目检、真实断电冷启动计时，以及 VCAP 电容参数/电压/纹波。以上项目未执行或数值未取得，不由本次编译或 SWD/RTT 结果推断为通过。PR #12 的独立冷上电计时同样保持未验证，不以 Trial 4 的 SWD 重连耗时替代。
 
-## 待处理风险与边界
+## 后续功能阶段
 
-- 固件侧 RTT D-Cache 风险已关闭：RTT 的全部控制块、上下行环均在非缓存 DTCM，上行 4096 B；当前不复现旧字节回显导致的下行状态错误。`CONFIG_SEGGER_RTT_BUFFER_SIZE_DOWN` 仍为 16 B，本轮实板回归连续命令均正确执行；若未来增加高频并发输入，再评估扩大下行环。
-- 采集工具侧仍有独立误差：JLinkRTTLogger V10.12 会缓冲日志，强制结束可能丢失未刷盘尾部，个别捕获文件还会少回显字符；本次已通过目标 RAM 转储确认目标输出完整。需要终端逐字节零误差展示时，应升级/更换 RTT 客户端或直接读取目标 ring。
-- 本次没有更改原始 SRS、引脚表、原理图、option bytes 或 `zephyr_workspace`。
+六口物理收发；CAN/RS485 分片重组；USB 运行期保护；Ethernet DMA/cache 压力；文件系统、持久化、MCUmgr/MCUboot、签名及回滚、看门狗和真实最坏栈水位验收仍按对应模块 PR 单独执行。真实安全事件触发 PE10 4 Hz 亦未验证，调试器注入不等于实板故障验收。
 
 ## 原生能力适配
 
-目标板保留原生 MPU 栈保护；软件栈哨兵与其在 Zephyr Kconfig 中互斥，因此修订 NFR-014 为目标板优先启用硬件保护。SEGGER RTT 使用 Zephyr 原生 `CONFIG_SEGGER_RTT_SECTION_DTCM` 链接选项，并在应用配置扩大上行环，未修改 Zephyr 或 SEGGER 模块。
+目标板保留原生 MPU 栈保护；软件栈哨兵与其在 Zephyr Kconfig 中互斥，因此修订 NFR-014 为目标板优先启用硬件保护。SEGGER RTT 使用 Zephyr 原生 `CONFIG_SEGGER_RTT_SECTION_DTCM` 链接选项并在应用配置扩大上行环，未修改 Zephyr 或 SEGGER 模块。
+
+## 2026-12-21：PR #1（分支 `docs/review-main-28ed716`）
+
+对象：对 `main` @ `28ed716` 的审查修复，审查报告与逐条处理状态见 [审查报告](review/2026-12-21-main-28ed716.md)。环境：Windows 10、Python 3.13、Zephyr 4.5.1、Zephyr SDK 1.0.1（GNU Arm 14.3.0），本机原生构建。
+
+**以下全部是编译、离线回归和 QEMU 仿真结果，不是实板验收；本次改动没有做实板验收。**
+
+| 项目 | 结果 |
+| --- | --- |
+| `python -B tools/dev.py test` | 54 个用例：53 通过、1 跳过（需要符号链接权限的 POSIX 用例），退出码 0 |
+| `python -B tools/dev.py test-firmware` | twister 在 `qemu_x86` 上执行 2 套测试、25 个用例：25 通过、0 失败、0 错误（`router` 16、`message` 9），退出码 0。报告在 `build/twister-out/`。本机耗时约 150 s，几乎全是 Windows 上 twister 读取 QEMU 控制台的时间（见 `tests/README.md`） |
+| `python -B tools/dev.py firmware-rebuild` | 删除 `firmware/build/` 后从零配置并编译：退出码 0，完整日志中没有任何含 “warning” 的行。FLASH 60,360 B（text 59,980 + data 364）≤ 384 KiB；静态 RAM 134,723 B（data 364 + bss 134,359）≤ 256 KiB |
+| `.config` 对比 | 与 `28ed716` 的构建逐项比较，只有 `CONFIG_PINCTRL=y` 变为未设置（当前没有驱动使用 pinctrl），其余配置相同 |
+| 只读工作区 | 上述命令执行后，`deps/zephyr`、`hal/stm32`、`hal/cmsis`、`segger` 四个仓库没有已修改或未跟踪的文件。固件与测试的工具链能力缓存分别落在 `firmware/build/workbench-cache/` 和 `build/test-cache/`。排查超时问题时曾直接运行 `west twister` 而没有设置 `PYTHONDONTWRITEBYTECODE=1`，在 `deps/zephyr/scripts/` 下写入了 38 个被 git 忽略的 `.pyc`；这些文件和因此新建的 3 个空目录已删除，原有缓存未动 |
+| CI | 同一组命令由 GitHub Actions 在 Ubuntu 24.04 上执行；运行链接、实际检出 SHA 和结果记录在 PR #1 的描述里。CI 的第一次通过并不成立：twister 在 PATH 上找不到 QEMU，把两套用例标为 “Test was built only” 仍然以 0 退出，作业显示成功（[运行 50673800298](https://github.com/moluxuanji-lab/bianliumokuai/actions/runs/50673800298)）。此后 `test-firmware` 会核对 twister 报告，CI 也把 SDK 的 QEMU 加入 PATH |
+
+### 本次覆盖的范围
+
+- 工具回归新增：本机工具文件的读取与报错、固件测试子命令的参数、Zephyr 版本检查、告警正则、只读布局检查、版本号解析复用、Windows junction 重定向守卫、twister 报告核对（只编译、有用例失败或缺少套件都判为失败）、工作流与仓库契约的否定断言。
+- 路由测试新增：来源口 readiness 丢失后旧入口消息失效、不可用来源上的 `submit_wire` 不计数、无可用目的口时 `rx_dispatched` 仍递增、端口不可用时 `submit(port, NULL)` 仍返回 `-EINVAL`、两个来源线程并发提交时各来源内部顺序保持；套件初始化前断言全部入口的 `-EACCES`。
+
+### 尚未执行（需要实板）
+
+实板 SWD/烧录、启动耗时、电气电平与 D6 验证；六口物理收发；CAN/RS485 分片重组；USB 运行期保护；Ethernet DMA/cache 压力；文件系统、持久化、MCUmgr/MCUboot、签名及回滚、看门狗和真实栈水位验收；路由临界区在目标板上的实际时长；PE4 空闲电平、PB3/PB4/PA15 的 JTAG 切换、上电时 GPIO hog 的毛刺。以上不由编译或仿真结果推断为通过。
+
+## 2026-11-09 记录
+
+日期：2026-11-09。版本：0.1.0。Zephyr 4.5.1、SDK 1.0.1、GNU Arm 14.3.0，Windows 原生构建。
+
+### 已执行
+
+- STM32F765VG 目标镜像构建成功，设备树/Kconfig 无错误或配置警告。目标启用 MPU 硬件栈保护。
+- 开发 BIN 约 58.7 KiB；静态 RAM 约 131.6 KiB，均小于 384/256 KiB 预算。精确数字以目标构建生成的 `zephyr.bin` 与 GNU size 输出为准。
+- 已检查 Zephyr、STM32 HAL、CMSIS 和 SEGGER 的 Git 工作树均无改动。原工作区没有创建应用或构建输出；基线文件为原需求/引脚表的副本。
+
+### 可复现验证
+
+在应用本地运行 `python tools/dev.py firmware` 可重新执行目标板编译，并在控制台输出固件大小报告和编译警告/错误；编译输出保留在 `firmware/build/primary/` 下。验证证据的归档由独立流程负责。
+
+### 尚未执行
+
+实板 SWD/烧录、启动耗时、电气电平与 D6 验证；六口物理收发；CAN/RS485 分片重组；USB 运行期保护；Ethernet DMA/cache 压力；文件系统、持久化、MCUmgr/MCUboot、签名及回滚、看门狗和真实栈水位验收。以上不由本次编译结果推断为通过。
+
+### 原生能力适配
+
+目标板保留原生 MPU 栈保护；软件栈哨兵与其在 Zephyr Kconfig 中互斥，因此修订 NFR-014 为目标板优先启用硬件保护。
