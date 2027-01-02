@@ -57,7 +57,9 @@ python tools/dev.py desktop-test --profile Debug
 python tools/dev.py desktop-clean --profile Debug
 ```
 
-`doctor` 打印解析到的工具路径；`init` 只检查工具和 Zephyr 版本，不生成任何文件。`test-firmware` 经 twister 在 `qemu_x86` 上运行模块测试（见 [tests/README.md](tests/README.md)），结果是仿真结果；`test` 运行 `tools/test_*.py` 的离线回归。桌面端命令使用 `desktop/CMakePresets.json` 的 `Debug`/`Release` 预设，`--jobs` 设置并行度；这两个选项只对桌面端命令有效。
+`doctor` 打印解析到的工具路径；`init` 只检查工具和 Zephyr 版本，不生成任何文件。`test-firmware` 经 twister 在 `qemu_x86` 上运行模块测试（见 [tests/README.md](tests/README.md)），结果是仿真结果；`test` 运行 `tools/test_*.py` 的离线回归。
+
+桌面端命令的 `--profile Debug` 和 `--profile Release` 分别对应 `desktop/CMakePresets.json` 中的 `debug` 和 `release` 预设。`--jobs` 设置构建并行度。`--profile` 和 `--jobs` 仅适用于桌面端命令。
 
 `tools/dev.py` 支持通过 `BIANLIU_ZEPHYR_BASE`、`BIANLIU_SDK_ROOT`、`BIANLIU_ENV_SCRIPT`、`BIANLIU_QT_DIR`、`BIANLIU_CMAKE`、`BIANLIU_NINJA`、`BIANLIU_MINGW_BIN` 覆盖工具路径。本机路径也可以放在仓库根目录的 `.bianliu.local.json`（已被忽略，不提交），键为 `zephyrBase`、`sdk`、`envScript`、`qtRoot`、`qt`、`cmake`、`ninja`、`mingw`；环境变量优先于该文件，文件不是合法 JSON 对象时脚本直接报错。Windows 上给出 `envScript` 时，west 命令通过 `powershell -NoProfile -ExecutionPolicy Bypass` 在当前进程加载该脚本执行，不改变系统执行策略。固件构建由 `tools/build_firmware.py` 执行：它读取 `firmware/.vscode/settings.json` 中当前激活的 Workbench 构建配置（配置名和板名），使用与 Workbench Build 相同的 `west build` 参数和构建目录 `firmware/build/<配置名>`（默认 `firmware/build/primary`），并复用 CMakeLists 配置的 `firmware/build/workbench-cache` 缓存；因此 Workbench 点击 Build 与命令行构建共享同一构建树和产物。命令行在此基础上额外检查只读工作区布局、Zephyr 4.5.1、构建 warning（编译器、CMake、Kconfig/dtc 的任何告警行都会使构建失败）以及 BIN ≤384 KiB / 静态 RAM ≤256 KiB 预算并打印内存报告。脚本在当前进程设置 `PYTHONDONTWRITEBYTECODE=1`，应用不得放入只读 Zephyr 工作区内，脚本会拒绝该布局。脚本不注册 Workbench 应用，避免注册操作修改原工作区配置。
 
@@ -92,10 +94,10 @@ route status
 route stats
 route enable usb off
 route enable usb on
-kernel stacks
+kernel thread stacks
 ```
 
-端口名固定为 `eth can1 can2 rs485 usb can3`，区分大小写。开关只保存在 RAM，复位后默认全部启用；启用不等于链路就绪。只有后续物理适配器才能设置 `ready`，Shell 不提供模拟就绪或业务注入命令。`kernel stacks` 是 Zephyr 自带命令，按线程列出未用栈字节数，可用于 NFR-014 的栈水位读取；`route stats` 中的 `tx_enqueued` 是累计入队计数，`route status` 中的 `tx_queue` 才是当前队列深度。
+端口名固定为 `eth can1 can2 rs485 usb can3`，区分大小写。开关只保存在 RAM，复位后默认全部启用；启用不等于链路就绪。只有后续物理适配器才能设置 `ready`，Shell 不提供模拟就绪或业务注入命令。`kernel thread stacks` 是 Zephyr 自带命令，按线程列出未用栈字节数，可用于 NFR-014 的栈水位读取；`route stats` 中的 `tx_enqueued` 是累计入队计数，`route status` 中的 `tx_queue` 才是当前队列深度。
 
 ## 路由接口
 

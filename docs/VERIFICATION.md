@@ -36,7 +36,7 @@
 
 | 项目 | 结果 |
 | --- | --- |
-| `python -B tools/dev.py test` | 55 个用例：54 通过、1 跳过（需要符号链接权限的 POSIX 用例），退出码 0 |
+| `python -B tools/dev.py test` | 54 个用例：53 通过、1 跳过（需要符号链接权限的 POSIX 用例），退出码 0 |
 | `python -B tools/dev.py test-firmware` | twister 在 `qemu_x86` 上执行 2 套测试、25 个用例：25 通过、0 失败、0 错误（`router` 16、`message` 9），退出码 0。报告在 `build/twister-out/`。本机耗时约 150 s，几乎全是 Windows 上 twister 读取 QEMU 控制台的时间（见 `tests/README.md`） |
 | `python -B tools/dev.py firmware-rebuild` | 删除 `firmware/build/` 后从零配置并编译：退出码 0，完整日志中没有任何含 “warning” 的行。FLASH 60,360 B（text 59,980 + data 364）≤ 384 KiB；静态 RAM 134,723 B（data 364 + bss 134,359）≤ 256 KiB |
 | `.config` 对比 | 与 `28ed716` 的构建逐项比较，只有 `CONFIG_PINCTRL=y` 变为未设置（当前没有驱动使用 pinctrl），其余配置相同 |
