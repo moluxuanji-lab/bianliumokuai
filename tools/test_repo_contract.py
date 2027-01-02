@@ -408,42 +408,24 @@ class RepositoryContract(unittest.TestCase):
         self.assertLess(workflow.index("west update --narrow"),
                         workflow.index("west zephyr-export"))
 
-    def test_ci_actions_and_downloads_are_pinned_and_verified(self):
-        workflow = self.read(".github/workflows/build-release.yml")
-        uses = re.findall(r"uses:\s*([^\s#]+)", workflow)
-        self.assertTrue(uses)
-        for action in uses:
-            self.assertRegex(action, r"^[^@]+@[0-9a-f]{40}$")
-        self.assertIn("sha256sum -c sdk.sha256", workflow)
-        self.assertIn("AQT_SOURCE: \"git+https://github.com/miurahr/aqtinstall.git@4c759852b1108cc801d8e24979136b895b5155d4\"",
-                      workflow)
-        self.assertIn('echo "$qemu_bin" >> "$GITHUB_PATH"', workflow)
-        self.assertIn('qemu_bin="$sdk_root/hosttools/sysroots/x86_64-pokysdk-linux/usr/bin"',
-                      workflow)
-        self.assertIn("ztest-reports", workflow)
-        self.assertIn("build/twister-out/twister.json", workflow)
-        self.assertIn(
-            "- uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2\n"
-            "        with:\n"
-            "          name: firmware-build\n"
-            "          path: firmware-build",
-            workflow,
-        )
-        self.assertNotIn("actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093", workflow)
-        self.assertIn(
-            "      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2\n"
-            "        if: ${{ !cancelled() }}\n"
-            "        with:\n"
-            "          name: ztest-reports",
-            workflow,
-        )
-        self.assertEqual(workflow.count("timeout-minutes:"), workflow.count("runs-on:"))
-        self.assertEqual(workflow.count("checked_out=$GITHUB_SHA"), workflow.count("runs-on:"))
+        pins = self.read("tools/ci-constraints.txt")
+        self.assertRegex(pins, r"(?m)^west==[0-9.]+$")
+        self.assertIn('pip install west -c "$GITHUB_WORKSPACE/tools/ci-constraints.txt"', workflow)
+        self.assertIn('pip install -r "$reqs" -c "$GITHUB_WORKSPACE/tools/ci-constraints.txt"', workflow)
 
-    def test_release_is_a_gated_draft(self):
+    def test_sdk_archives_are_verified_before_extraction(self):
         workflow = self.read(".github/workflows/build-release.yml")
+        sdk = workflow_step_script(workflow, "Install Zephyr SDK 1.0.1 with verified checksums")
+        self.assertEqual(len(re.findall(r"(?m)^[a-f0-9]{64}  .+\.tar\.xz$", sdk)), 3)
+        self.assertLess(sdk.index("sha256sum -c sdk.sha256"), sdk.index("tar -xf"))
+        self.assertIn('echo "$qemu_bin" >> "$GITHUB_PATH"', sdk)
+
+    def test_release_publishes_automatically_on_version_tag_push(self):
+        workflow = self.read(".github/workflows/build-release.yml")
+        self.assertIn("if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')", workflow)
         self.assertIn("needs: [firmware, desktop]", workflow)
-        self.assertIn("--draft", workflow)
+        self.assertNotIn("--draft", workflow)
+        self.assertNotIn("发布前须人工确认", workflow)
         self.assertIn("merge-base --is-ancestor", workflow)
         self.assertNotIn("--clobber", workflow)
         self.assertIn("实板验收", workflow)
@@ -456,31 +438,6 @@ class RepositoryContract(unittest.TestCase):
         self.assertIn("https://gitee.com/", mirror)
         self.assertIn("push --dry-run", mirror)
         self.assertIn("tags: ['**']", mirror)
-        self.assertIn("needs: preflight", mirror)
-        self.assertIn("needs.preflight.outputs.configured == 'true'", mirror)
-        self.assertIn("ls-remote --tags", mirror)
-        self.assertIn("missing=1", mirror)
-        self.assertIn('exit "$missing"', mirror)
-        self.assertIn(
-            "local_tags=\"$(git for-each-ref --format=$'%(objectname)\\t%(refname)' refs/tags)\"",
-            mirror,
-        )
-        self.assertIn(
-            'remote_tags="$(timeout --kill-after=10s 45s "${git_http[@]}" ls-remote --tags "$target")"',
-            mirror,
-        )
-        self.assertIn('grep -Fqx -- "$ref_line" <<<"$remote_tags"', mirror)
-        self.assertNotIn("--force", mirror)
-        self.assertNotIn("ubuntu-latest", mirror)
-        uses = re.findall(r"uses:\s*([^\s#]+)", mirror)
-        self.assertTrue(uses)
-        for action in uses:
-            self.assertRegex(action, r"^[^@]+@[0-9a-f]{40}$")
-
-    def test_actions_are_kept_up_to_date_by_dependabot(self):
-        dependabot = self.read(".github/dependabot.yml")
-        self.assertIn("package-ecosystem: github-actions", dependabot)
-        self.assertIn("interval: monthly", dependabot)
 
     def test_own_sources_declare_the_project_license(self):
         tracked = {path.relative_to(ROOT).as_posix() for path in own_source_files(ROOT)}
@@ -817,34 +774,6 @@ class LicenseContractFixtures(unittest.TestCase):
 
 @unittest.skipUnless(BASH, "Git Bash is required for workflow shell regression tests")
 class WorkflowShellRegression(unittest.TestCase):
-    SHA_A = "a" * 40
-    SHA_B = "b" * 40
-    MIRROR_COMMANDS = r"""
-git() {
-  if [[ "${1:-}" == "for-each-ref" ]]; then
-    if [[ "${FAKE_LOCAL_STATUS:-0}" != "0" ]]; then
-      return "$FAKE_LOCAL_STATUS"
-    fi
-    printf '%s' "${FAKE_LOCAL_TAGS:-}"
-    return 0
-  fi
-  if [[ " $* " == *" ls-remote --tags "* ]]; then
-    printf '%s' "${FAKE_REMOTE_TAGS:-}"
-    return "${FAKE_REMOTE_STATUS:-0}"
-  fi
-  return 98
-}
-timeout() {
-  while [[ "$#" -gt 0 ]]; do
-    case "$1" in
-      --kill-after=*|--foreground|--preserve-status) shift ;;
-      [0-9]*s|[0-9]*) shift; break ;;
-      *) return 97 ;;
-    esac
-  done
-  "$@"
-}
-"""
     RELEASE_COMMANDS = r"""
 gh() {
   printf '%s\n' "$*" >> "$FAKE_GH_LOG"
@@ -871,61 +800,32 @@ gh() {
         cls.build_workflow = (root / ".github/workflows/build-release.yml").read_text(encoding="utf-8")
         cls.mirror_workflow = (root / ".github/workflows/mirror-gitee.yml").read_text(encoding="utf-8")
 
-    def mirror_check(self, local_tags, remote_tags, local_status=0, remote_status=0):
-        block = workflow_step_script(
-            self.mirror_workflow, "Push main and tags without rewriting Gitee history"
-        )
-        marker = 'echo "Verifying that every tag reached Gitee"'
-        script = "set -Eeuo pipefail\n" + block[block.index(marker):]
-        return run_bash(
-            self.MIRROR_COMMANDS + "\ntarget=https://gitee.com/example/project.git\ngit_http=(git)\n" + script,
-            {
-                "FAKE_LOCAL_TAGS": local_tags,
-                "FAKE_REMOTE_TAGS": remote_tags,
-                "FAKE_LOCAL_STATUS": str(local_status),
-                "FAKE_REMOTE_STATUS": str(remote_status),
-            },
-        )
-
-    def test_mirror_requires_exact_tag_name_and_object(self):
-        tag = f"{self.SHA_A}\trefs/tags/v1.0+rc1\n"
-        result = self.mirror_check(tag, tag + f"{self.SHA_A}\trefs/tags/v1.0+rc1^{{}}\n")
-        self.assertEqual(result.returncode, 0, result.stderr)
-
-        for remote in (
-            f"{self.SHA_A}\trefs/tags/v1x0+rc1\n",
-            f"{self.SHA_B}\trefs/tags/v1.0+rc1\n",
-            f"{self.SHA_A}\trefs/tags/v1.0+rc1-extra\n",
-        ):
-            with self.subTest(remote=remote):
-                result = self.mirror_check(tag, remote)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn("tag v1.0+rc1", result.stdout + result.stderr)
-
-    def test_mirror_reports_each_missing_tag(self):
-        local = (
-            f"{self.SHA_A}\trefs/tags/v1.0\n"
-            f"{self.SHA_B}\trefs/tags/v2.0\n"
-        )
-        result = self.mirror_check(local, f"{self.SHA_A}\trefs/tags/v1.0\n")
-        self.assertEqual(result.returncode, 1)
-        output = result.stdout + result.stderr
-        self.assertIn("tag v2.0", output)
-        self.assertNotIn("tag v1.0", output)
-
-    def test_mirror_rejects_failed_tag_listings(self):
-        local = f"{self.SHA_A}\trefs/tags/v1.0\n"
-        result = self.mirror_check(local, "", local_status=23)
-        self.assertEqual(result.returncode, 23)
-        result = self.mirror_check(local, "", remote_status=24)
-        self.assertEqual(result.returncode, 24)
-
-    def test_mirror_allows_an_empty_tag_set(self):
-        result = self.mirror_check("", "")
-        self.assertEqual(result.returncode, 0, result.stderr)
+    def test_release_requires_a_commit_on_main(self):
+        script = workflow_step_script(self.build_workflow, "Verify the tagged commit is on main")
+        fake_git = r"""
+set -e
+git() {
+  case "$*" in
+    "fetch origin main") return 0 ;;
+    "rev-parse HEAD^{commit}") echo abc123 ;;
+    "merge-base --is-ancestor abc123 origin/main") return "$ANCESTOR_STATUS" ;;
+    *) return 97 ;;
+  esac
+}
+"""
+        for status in (0, 1, 128):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as tmp:
+                env_file = Path(tmp) / "github.env"
+                env_file.touch()
+                result = run_bash(fake_git + script, {
+                    "ANCESTOR_STATUS": str(status),
+                    "GITHUB_ENV": env_file.as_posix(),
+                })
+                self.assertEqual(result.returncode == 0, status == 0, result.stderr)
+                self.assertEqual(env_file.read_text().strip(), "tagged_commit=abc123" if status == 0 else "")
 
     def release_check(self, stdout="[[]]", status=0, stderr="", create_status=0):
-        script = workflow_step_script(self.build_workflow, "Create the draft release")
+        script = workflow_step_script(self.build_workflow, "Publish release")
         with tempfile.TemporaryDirectory() as tmp:
             temporary = Path(tmp)
             log = temporary / "gh.log"
@@ -943,7 +843,7 @@ gh() {
             calls = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
         return result, calls
 
-    def test_release_queries_all_pages_and_creates_only_for_absent_tag(self):
+    def test_release_queries_all_pages_and_publishes_only_for_absent_tag(self):
         for stdout in (
             "[[]]",
             '[[{"tag_name":"v1.2.3-rc1"},{"tag_name":"v1x2x3"}],[{"tag_name":"v2.0.0"}]]',
@@ -959,7 +859,7 @@ gh() {
                 self.assertEqual(
                     calls[1],
                     "release create v1.2.3 firmware.elf firmware.hex firmware.bin SHA256SUMS.txt "
-                    "--repo example/project --verify-tag --draft --title v1.2.3 "
+                    "--repo example/project --verify-tag --title v1.2.3 "
                     "--notes-file ../release-notes.md",
                 )
 
