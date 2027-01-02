@@ -2,9 +2,9 @@
 
 日期：2027-01-02（PR #12 评审修复合并阶段）。版本：0.1.0。Zephyr 4.5.1、SDK 1.0.1、GNU Arm 14.3.0，Windows 原生构建。
 
-**当前评审修复 head 的编译、离线工具测试和 QEMU 模块测试见下；该 head 尚未执行实板验收，阻塞合并。** 文中 2027-01-01（`main`）与 2027-01-02（旧 PR #12 head）的实板数据仅作历史依据，不替代当前提交复验。
+**当前评审修复 head 已完成编译、离线工具测试、QEMU 模块测试和隔离台架实板复验。** 当前验证对象：`324e66b81b3651b3a40336ee1d351ac9118e4ec2`。后文 2027-01-01（`main`）与 2027-01-02 旧 PR #12 head 的实板数据仅作历史依据。
 
-## 当前评审修复 head（编译与软件测试）
+## 当前评审修复 head（`324e66b`，编译/软件/实板）
 
 - `python tools/dev.py firmware`：退出码 0，无编译告警；STM32F765VG 目标镜像 BIN 68,464 B，SHA-256 `6654023A008A3C05E60AC6ADC5009DCB1D03BB67DE334AEFC402F8D68E8D7613`；HEX SHA-256 `946C7BF01A2C46AC2BDB79B4BFDDE7242C87B4AC9F3804F6AF293186ABAB0E78`。
 - ELF `size`：text 63,736 B、data 4,720 B、bss 134,474 B；静态 RAM 139,194 B（预算 384/256 KiB）。`.config` 含 `CONFIG_ARM_MPU=y`、`CONFIG_HW_STACK_PROTECTION=y`、`CONFIG_LED=y`、`CONFIG_LED_GPIO=y`、`CONFIG_SEGGER_RTT_SECTION_DTCM=y`、`CONFIG_SEGGER_RTT_BUFFER_SIZE_UP=4096`。
@@ -12,8 +12,15 @@
 - `python tools/dev.py test`：109 个用例，107 通过、2 跳过（Windows 不允许创建符号链接），退出码 0。
 - `python tools/dev.py test-firmware`：Twister 在 `qemu_x86` 上执行 `message`、`router`、`startup`、`run_led` 四套共 44 个用例，全部通过。`startup` 10 项覆盖正常启动选择 1 Hz 模式、三个安全 GPIO 不可用/配置失败、D6 初始化与模式设置失败，以及 Router 初始化失败时无 `ready`、D6 进入 4 Hz 和 Shell 返回 `Router unavailable (-13)`；`run_led` 6 项覆盖 1 Hz/4 Hz 周期、重复设置、模式切换及驱动错误恢复。
 - 当前评审修复内容：合入 `main` 的 `startup.c`/`tests/startup` 重构，`startup` 负责故障判定和启动横幅，`run_led` 负责 D6 调度；失败时不打印 `ready`。`tests/run_led` 在 `bianliu_comm_f765vg` 下通过 `boards/bianliu_comm_f765vg.overlay` 禁用 `status_led`，并设置 `CONFIG_LED_GPIO=n`，测试镜像不再配置实际 PE10；在 QEMU 测试中同样仅使用 `led_fake`。
-- `tests/run_led` 的 `bianliu_comm_f765vg` 目标测试镜像构建成功：BIN 36,648 B，SHA-256 `B6BF9B27DBA3035A07C00FC1A4A0DCD1A4BE98DCFFA9778DAB5BDD72259B13B1`；构建后 `.config` 为 `CONFIG_LED_FAKE=y`、`# CONFIG_LED_GPIO is not set`，设备树中 `status_led` 为 `disabled` 且 `led0` 指向 `run_led_test`。这是配置/构建核对，未烧录。
-- 当前 head 未执行实板烧录、RTT 回归、PE10 1 Hz/4 Hz 采样和新的启动路径故障注入。合并前须以当前提交在隔离台架完成复验，尤其是 Router/安全 GPIO 失败时无 `ready` 且 D6 以 4 Hz 闪烁。
+- `tests/run_led` 的 `bianliu_comm_f765vg` 目标测试镜像：BIN 36,648 B，SHA-256 `B6BF9B27DBA3035A07C00FC1A4A0DCD1A4BE98DCFFA9778DAB5BDD72259B13B1`；烧录回读 SHA-256 一致。`.config` 为 `CONFIG_LED_FAKE=y`、`# CONFIG_LED_GPIO is not set`，设备树中 `status_led` 为 `disabled` 且 `led0` 指向 `run_led_test`。实板 Ztest 6/6 通过（`pass = 6, fail = 0, skip = 0, total = 6`，耗时 3.488 s），测试镜像启动未配置 PE10。
+- 实板烧录与回读（J-Link Commander，SWD 1000 kHz，STM32F765VGT6）：`loadfile` 擦除/编程/`Program & Verify` 通过；独立只读回读应用 Flash 68,464 B，SHA-256 `6654023A008A3C05E60AC6ADC5009DCB1D03BB67DE334AEFC402F8D68E8D7613`，与构建 BIN 一致。烧录前后 `FLASH_OPTCR=0xFFFFAAFD` 未修改；运行期 `CCR=0x00040200`（DC/IC 仍为 0，仅 BP 置位）。
+- 实板正常启动与 RTT 回归：当前 head 连续 3 轮复位，每轮启动横幅含 `Bianliu 0.1.0: ready`、`D6 running blink at 1 Hz`，随后 `version`、`status`、`route status`、`route stats`、`kernel thread stacks`、USB off/on/status 共 9 条命令均在目标侧完整匹配；最终恢复生产镜像后再次复核启动与 9 条命令通过。三轮均为直接 SWD RTT 读取，未依赖 Logger 文件尾部判读。
+- 实板 PE10 正常 1 Hz：J-Link Commander 采样 180 点/11 次边沿，`current_mode=1`，半周期均值 500.322 ms（498.452～502.609 ms）；pylink 运行期采样 499 点/6 次边沿，模式 `[1]`，均值 500.074 ms（497.070～502.904 ms）。
+- 实板故障注入——Router 初始化失败：GDB 硬件断点令 `comm_router_init()` 返回 `-EINVAL`，`run_led_set_mode` 收到 `RUN_LED_FAULT`（实参 2），`current_mode=2`；RTT 输出 `Router initialization failed`、`Bianliu 0.1.0: initialization fault; D6 blinks at 4 Hz`，不含 `ready`；PE10 采样 495 点/24 次边沿，模式 `[2]`，半周期均值 125.240 ms（120.093～130.420 ms）。
+- 实板故障注入——安全 GPIO 配置失败：GDB 硬件断点令 `board_gpio_configure()` 返回 `-EIO`，`run_led_set_mode` 收到 `RUN_LED_FAULT`（实参 2），`current_mode=2`；RTT 输出 `Safety GPIO initialization failed`、`initialization fault; D6 blinks at 4 Hz`，不含 `ready`；PE10 采样 497 点/24 次边沿，模式 `[2]`，均值 125.096 ms（119.877～130.293 ms）。
+- 实板故障注入——D6 初始化失败：GDB 硬件断点令 `run_led_init()` 返回 `-ENODEV`；RTT 输出 `D6 initialization failed (-19)`、`initialization fault; D6 unavailable`，不含 `ready`；`current_mode=0`、PE10 无边沿。以上故障注入均为调试器注入，不代表真实过流/器件故障；真实安全事件触发仍不在本 PR 验收范围。
+- 独立冷上电：用户人工断电/恢复供电（保持 J-Link USB）；脚本在 t=22779.380 ms 检测到 SWD 掉电，在 t=29407.104 ms 检测到复电且 `halted=False`（未暂停/复位/重启目标），t=29444.265 ms 已读到完整 `Bianliu 0.1.0: ready` + `D6 running blink at 1 Hz` 启动横幅，t=29533.281 ms 收到完整 `status` 响应（`uptime_ms=180`，复位后 `RCC_CSR=0x0E000000`，POR/BOR/PIN 置位）。从检测到复电到 `status` 响应为 126.176 ms，目标自报开机运行时间 180 ms，满足 ≤3 s；未用调试器恢复启动。
+- 本机原始证据（未跟踪，不提交）：`build/pr12-verify/324e66b/`，包括烧录/回读日志、`normal*-summary.txt`、`router-fault-summary.txt`、`gpio-fault-summary.txt`、`d6-fault-summary.txt`、PE10 采样分析、`run-led-ztest-rtt.log`、`cold-boot-fast-result.json`。
 
 ## PR #12 历史实板记录（旧 head，不替代当前提交）
 
@@ -24,7 +31,7 @@
 - 开关与复位：off 后 `usb enabled=0 ready=0`、其余五口 enabled=1；on 后 `usb enabled=1 ready=0`；关闭后复位，`status` 再次为 `usb enabled=1 ready=0`。
 - **CCR 解释更正**：旧记录写 `CCR=0x00040210` 表示“D-Cache/I-Cache 仍启用”，与寄存器位定义相反。按本工程 CMSIS `core_cm7.h`，DC 为 bit 16、IC 为 bit 17、BP 为 bit 18；`0x00040210 & 0x00030000 == 0`，DC/IC 均为 0，仅 BP 置位。且同批原始日志读取的 RTT 控制块地址为 `0x20020410`，对应旧 `df9b066` 布局。现有证据不能证明缓存开启条件下的回归，也不足以把旧回显归因于 D-Cache。DTCM 迁移消除了未来开启缓存时的一致性风险，但当前不宣称已验证 DC/IC 开启场景；若要声明该场景，需补同一镜像运行期 CCR（DC/IC=1）、RTT 地址和命令回归记录。
 - **StrongCheck 与旧 ring**：旧 `df9b066` 和测试镜像的 `.rtt_buff_data` 为 NOLOAD，热复位后 RAM 可能保留旧环；生产 DTCM 镜像的 `.dtcm_data` 由启动代码从 Flash 拷入 `0x20000000`，会覆盖旧环和控制块。采集时应按当前 ELF/map 定位控制块，并以新启动横幅作为统计基线。
-- **冷上电 Trial 4 边界**：`cold-power-trial4-events.log` 记录重连时 `halted=true, restarted=true`，脚本调用了 `link.restart()`；177.665 ms 从重连算起，7 次尝试平均间隔不能约束最长盲区。该轮只能标为“人工断电后 SWD 重连恢复至状态回复”的观测，不能用于 SRS NFR-002 独立冷上电耗时；独立冷上电计时仍未验证。
+- **冷上电 Trial 4 边界**：`cold-power-trial4-events.log` 记录重连时 `halted=true, restarted=true`，脚本调用了 `link.restart()`；177.665 ms 从重连算起，7 次尝试平均间隔不能约束最长盲区。该轮只能标为“人工断电后 SWD 重连恢复至状态回复”的观测，不能用于 SRS NFR-002 独立冷上电耗时；当前 head 已按上节重新完成独立冷上电复测。
 
 ### `run_led` 与 PE10 历史实板结果（`df9b066`/`b8aaff9`）
 
@@ -53,7 +60,7 @@
 
 ## 维护者明确不检项（未验证，不阻塞 PR #4）
 
-维护者于 2027-01-01 明确不再检查 PH0 物理波形、GPIO 静态电压/上电毛刺、D6 目检、真实断电冷启动计时，以及 VCAP 电容参数/电压/纹波。以上项目未执行或数值未取得，不由本次编译或 SWD/RTT 结果推断为通过。PR #12 的独立冷上电计时同样保持未验证，不以 Trial 4 的 SWD 重连耗时替代。
+维护者于 2027-01-01 明确不再检查 PH0 物理波形、GPIO 静态电压/上电毛刺、D6 目检、真实断电冷启动计时，以及 VCAP 电容参数/电压/纹波。以上项目未执行或数值未取得，不由本次编译或 SWD/RTT 结果推断为通过。PR #12 当前 head 已另行完成独立冷上电复测，见上节；本条保留为 PR #4 历史不检项，且不以 Trial 4 的 SWD 重连耗时替代。
 
 ## 后续功能阶段
 
